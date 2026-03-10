@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>实体消歧系统 · NER</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #080c14;
+    --surface:  #0d1520;
+    --card:     #111927;
+    --border:   #1e2d42;
+    --accent:   #00d4ff;
+    --accent2:  #7b4fff;
+    --accent3:  #00ff9d;
+    --text:     #c8d8e8;
+    --muted:    #4a6080;
+    --danger:   #ff4d6d;
+    --mono:     'JetBrains Mono', monospace;
+    --serif:    'Noto Serif SC', serif;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--serif);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── 背景网格 ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(var(--border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 48px 48px;
+    opacity: .35;
+    pointer-events: none;
+  }
+
+  /* ── 顶部光晕 ── */
+  body::after {
+    content: '';
+    position: fixed; top: -200px; left: 50%;
+    transform: translateX(-50%);
+    width: 800px; height: 400px;
+    background: radial-gradient(ellipse, rgba(0,212,255,.12) 0%, transparent 70%);
+    pointer-events: none;
+  }
+
+  /* ── 导航 ── */
+  nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 48px;
+    height: 64px;
+    background: rgba(8,12,20,.85);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .nav-logo {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--accent);
+    letter-spacing: .15em;
+    text-transform: uppercase;
+  }
+  .nav-links { display: flex; gap: 32px; }
+  .nav-links a {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-decoration: none;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    transition: color .2s;
+  }
+  .nav-links a:hover, .nav-links a.active { color: var(--accent); }
+
+  /* ── 主区域 ── */
+  main {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 120px 24px 80px;
+  }
+
+  /* ── 标题区 ── */
+  .hero { text-align: center; margin-bottom: 64px; }
+  .hero-tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    color: var(--accent);
+    border: 1px solid rgba(0,212,255,.3);
+    padding: 4px 14px;
+    border-radius: 2px;
+    margin-bottom: 28px;
+    animation: fadeDown .6s ease both;
+  }
+  .hero h1 {
+    font-size: clamp(32px, 5vw, 56px);
+    font-weight: 700;
+    line-height: 1.1;
+    letter-spacing: -.02em;
+    animation: fadeDown .6s .1s ease both;
+  }
+  .hero h1 em {
+    font-style: normal;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .hero p {
+    margin-top: 20px;
+    font-size: 15px;
+    color: var(--muted);
+    max-width: 560px;
+    line-height: 1.8;
+    animation: fadeDown .6s .2s ease both;
+  }
+
+  /* ── 输入卡片 ── */
+  .input-card {
+    width: 100%;
+    max-width: 760px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 36px;
+    position: relative;
+    animation: fadeUp .7s .3s ease both;
+    box-shadow: 0 0 60px rgba(0,212,255,.04);
+  }
+  .input-card::before {
+    content: '';
+    position: absolute; top: 0; left: 32px; right: 32px; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    opacity: .5;
+  }
+
+  .field-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .field-label::before {
+    content: '';
+    display: inline-block;
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+  }
+
+  textarea {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 18px 20px;
+    color: var(--text);
+    font-family: var(--serif);
+    font-size: 16px;
+    line-height: 1.7;
+    resize: vertical;
+    min-height: 120px;
+    transition: border-color .2s, box-shadow .2s;
+    outline: none;
+  }
+  textarea:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(0,212,255,.08);
+  }
+  textarea::placeholder { color: var(--muted); }
+
+  .char-count {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    text-align: right;
+    margin-top: 8px;
+  }
+  .char-count span { color: var(--accent); }
+
+  /* 示例句子 */
+  .examples {
+    margin-top: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .examples-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    width: 100%;
+    margin-bottom: 4px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+  }
+  .example-btn {
+    background: rgba(0,212,255,.06);
+    border: 1px solid rgba(0,212,255,.2);
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 13px;
+    color: var(--text);
+    cursor: pointer;
+    font-family: var(--serif);
+    transition: all .2s;
+  }
+  .example-btn:hover {
+    background: rgba(0,212,255,.12);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  /* 提交按钮 */
+  .submit-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 24px;
+    gap: 12px;
+  }
+  .btn-primary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--accent);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 14px 32px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all .2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .btn-primary::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: rgba(255,255,255,.15);
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .btn-primary:hover::after { opacity: 1; }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0,212,255,.3); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+
+  .btn-icon { font-size: 16px; }
+
+  /* ── 状态提示 ── */
+  #status-msg {
+    margin-top: 20px;
+    display: none;
+    align-items: center;
+    gap: 12px;
+    font-family: var(--mono);
+    font-size: 13px;
+  }
+  .spinner {
+    width: 20px; height: 20px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+  }
+  .status-steps { display: flex; flex-direction: column; gap: 4px; }
+  .step { color: var(--muted); transition: color .3s; }
+  .step.active { color: var(--accent); }
+  .step.done { color: var(--accent3); }
+  .step.done::before { content: '✓ '; }
+
+  #error-msg {
+    margin-top: 16px;
+    display: none;
+    padding: 14px 18px;
+    background: rgba(255,77,109,.08);
+    border: 1px solid rgba(255,77,109,.3);
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--danger);
+  }
+
+  /* ── 特性介绍 ── */
+  .features {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    width: 100%;
+    max-width: 760px;
+    margin-top: 40px;
+    animation: fadeUp .7s .45s ease both;
+  }
+  .feature {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 20px;
+    transition: border-color .2s;
+  }
+  .feature:hover { border-color: var(--accent2); }
+  .feature-icon { font-size: 22px; margin-bottom: 10px; }
+  .feature-title {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--accent);
+    letter-spacing: .08em;
+    margin-bottom: 6px;
+  }
+  .feature-desc { font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+  /* ── 动画 ── */
+  @keyframes fadeDown {
+    from { opacity:0; transform:translateY(-16px); }
+    to   { opacity:1; transform:translateY(0); }
+  }
+  @keyframes fadeUp {
+    from { opacity:0; transform:translateY(16px); }
+    to   { opacity:1; transform:translateY(0); }
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<nav>
+  <span class="nav-logo">⬡ EntityDisambiguation</span>
+  <div class="nav-links">
+    <a href="/" class="active">分析</a>
+    <a href="/history">历史记录</a>
+  </div>
+</nav>
+
+<main>
+  <div class="hero">
+    <div class="hero-tag">BiLSTM-CRF · BERT · HowNet</div>
+    <h1>基于深度学习的<br><em>命名实体消歧</em>系统</h1>
+    <p>融合 BiLSTM-CRF 实体识别与 BERT 最短路径消歧算法，<br>可视化展示每一步计算过程及数据库存储结构</p>
+  </div>
+
+  <div class="input-card">
+    <div class="field-label">输入待分析句子</div>
+    <textarea id="sentence-input"
+              placeholder="请输入中文句子，例如：方传柳实习生王梦菲在银行工作..."
+              maxlength="256"></textarea>
+    <div class="char-count"><span id="char-num">0</span> / 256 字符</div>
+
+    <div class="examples">
+      <div class="examples-label">示例句子</div>
+      <button class="example-btn" onclick="setExample('方传柳实习生王梦菲')">方传柳实习生王梦菲</button>
+      <button class="example-btn" onclick="setExample('彭小军认为，国内银行现在走的是台湾的发卡模式')">彭小军认为国内银行走台湾发卡模式</button>
+      <button class="example-btn" onclick="setExample('浙商银行企业信贷部叶老桂博士从另一个角度进行了解读')">叶老桂博士解读五道门槛</button>
+    </div>
+
+    <div class="submit-row">
+      <button class="btn-primary" id="analyze-btn" onclick="analyze()">
+        <span class="btn-icon">⚡</span>
+        开始分析
+      </button>
+    </div>
+
+    <div id="status-msg">
+      <div class="spinner"></div>
+      <div class="status-steps">
+        <div class="step" id="step-1">字嵌入 (Embedding Layer)</div>
+        <div class="step" id="step-2">BiLSTM 前/后向传播</div>
+        <div class="step" id="step-3">CRF Viterbi 解码</div>
+        <div class="step" id="step-4">歧义检测 (HowNet)</div>
+        <div class="step" id="step-5">最短路径消歧 (BERT)</div>
+        <div class="step" id="step-6">写入数据库...</div>
+      </div>
+    </div>
+    <div id="error-msg"></div>
+  </div>
+
+  <div class="features">
+    <div class="feature">
+      <div class="feature-icon">🧠</div>
+      <div class="feature-title">BiLSTM + CRF</div>
+      <div class="feature-desc">双向 LSTM 捕获上下文特征，CRF 约束标签转移，输出 BIO 标注序列</div>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">🔍</div>
+      <div class="feature-title">HowNet 义原分析</div>
+      <div class="feature-desc">利用知网词典获取实体的多义项义原，判断是否为歧义实体</div>
+    </div>
+    <div class="feature">
+      <div class="feature-icon">📡</div>
+      <div class="feature-title">BERT 最短路径</div>
+      <div class="feature-desc">BERT 语义向量计算义原相似度，Dijkstra 算法选出最优义项</div>
+    </div>
+  </div>
+</main>
+
+<script>
+const textarea = document.getElementById('sentence-input');
+const charNum  = document.getElementById('char-num');
+
+textarea.addEventListener('input', () => {
+  charNum.textContent = textarea.value.length;
+});
+textarea.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) analyze();
+});
+
+function setExample(text) {
+  textarea.value = text;
+  charNum.textContent = text.length;
+  textarea.focus();
+}
+
+// 模拟步骤进度动画
+let stepTimer = null;
+function animateSteps(done = false) {
+  clearInterval(stepTimer);
+  const steps = [1,2,3,4,5,6];
+  if (done) {
+    steps.forEach(i => {
+      const el = document.getElementById(`step-${i}`);
+      el.className = 'step done';
+    });
+    return;
+  }
+  let cur = 0;
+  stepTimer = setInterval(() => {
+    if (cur > 0) document.getElementById(`step-${cur}`).className = 'step done';
+    cur++;
+    if (cur > 6) { clearInterval(stepTimer); return; }
+    document.getElementById(`step-${cur}`).className = 'step active';
+  }, 900);
+}
+
+async function analyze() {
+  const sentence = textarea.value.trim();
+  if (!sentence) { showError('请输入句子'); return; }
+
+  const btn = document.getElementById('analyze-btn');
+  const statusEl = document.getElementById('status-msg');
+  const errorEl  = document.getElementById('error-msg');
+
+  // 重置步骤样式
+  [1,2,3,4,5,6].forEach(i => {
+    document.getElementById(`step-${i}`).className = 'step';
+  });
+
+  btn.disabled = true;
+  statusEl.style.display = 'flex';
+  errorEl.style.display = 'none';
+  animateSteps(false);
+
+  try {
+    const resp = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sentence })
+    });
+    const data = await resp.json();
+
+    if (!resp.ok || data.error) {
+      throw new Error(data.error || '服务器错误');
+    }
+
+    animateSteps(true);
+    setTimeout(() => {
+      window.location.href = `/result/${data.sentence_id}`;
+    }, 800);
+
+  } catch (err) {
+    clearInterval(stepTimer);
+    statusEl.style.display = 'none';
+    showError(err.message);
+    btn.disabled = false;
+  }
+}
+
+function showError(msg) {
+  const el = document.getElementById('error-msg');
+  el.textContent = '错误：' + msg;
+  el.style.display = 'block';
+}
+</script>
+</body>
+</html>

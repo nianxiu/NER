@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>历史记录 · 实体消歧系统</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root{--bg:#080c14;--surface:#0d1520;--card:#111927;--border:#1e2d42;--accent:#00d4ff;--accent2:#7b4fff;--accent3:#00ff9d;--text:#c8d8e8;--muted:#4a6080;--mono:'JetBrains Mono',monospace;--serif:'Noto Serif SC',serif;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--bg);color:var(--text);font-family:var(--serif);min-height:100vh;}
+  body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:48px 48px;opacity:.25;pointer-events:none;}
+  nav{position:fixed;top:0;left:0;right:0;z-index:100;display:flex;align-items:center;justify-content:space-between;padding:0 48px;height:64px;background:rgba(8,12,20,.9);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);}
+  .nav-logo{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.15em;text-transform:uppercase;}
+  .nav-links{display:flex;gap:24px;}
+  .nav-links a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;letter-spacing:.1em;text-transform:uppercase;transition:color .2s;}
+  .nav-links a:hover,.nav-links a.active{color:var(--accent);}
+  .page{max-width:1000px;margin:0 auto;padding:88px 24px 60px;position:relative;z-index:1;}
+  .page-header{margin-bottom:32px;}
+  .page-header h1{font-size:28px;font-weight:700;margin-bottom:6px;}
+  .page-header p{font-family:var(--mono);font-size:12px;color:var(--muted);letter-spacing:.08em;}
+  .hist-table{width:100%;border-collapse:collapse;}
+  .hist-table th{padding:12px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);text-align:left;}
+  .hist-table td{padding:14px 16px;border-bottom:1px solid rgba(30,45,66,.5);vertical-align:middle;}
+  .hist-table tr:hover td{background:rgba(0,212,255,.02);}
+  .sentence-text{font-size:15px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .badge{display:inline-block;font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:3px;margin:0 2px;}
+  .badge-entity{background:rgba(0,212,255,.1);color:var(--accent);border:1px solid rgba(0,212,255,.2);}
+  .badge-ambig{background:rgba(255,184,0,.1);color:#ffb800;border:1px solid rgba(255,184,0,.2);}
+  .btn-view{font-family:var(--mono);font-size:11px;padding:6px 14px;background:rgba(0,212,255,.08);border:1px solid rgba(0,212,255,.2);border-radius:5px;color:var(--accent);text-decoration:none;transition:all .2s;letter-spacing:.08em;}
+  .btn-view:hover{background:rgba(0,212,255,.15);border-color:var(--accent);}
+  .empty{text-align:center;padding:60px;font-family:var(--mono);font-size:13px;color:var(--muted);}
+  .loading{text-align:center;padding:60px;font-family:var(--mono);font-size:13px;color:var(--muted);}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
+</style>
+</head>
+<body>
+<nav>
+  <span class="nav-logo">⬡ EntityDisambiguation</span>
+  <div class="nav-links">
+    <a href="/">分析</a>
+    <a href="/history" class="active">历史记录</a>
+  </div>
+</nav>
+
+<div class="page">
+  <div class="page-header">
+    <h1>历史分析记录</h1>
+    <p>ANALYSIS HISTORY · 最近 50 条记录</p>
+  </div>
+
+  <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden;">
+    <table class="hist-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>句子内容</th>
+          <th>长度</th>
+          <th>实体数</th>
+          <th>歧义实体</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="hist-tbody">
+        <tr><td colspan="6"><div class="loading">加载中...</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+async function loadHistory() {
+  try {
+    const data = await fetch('/api/history').then(r=>r.json());
+    const tbody = document.getElementById('hist-tbody');
+    if (!data.length) {
+      tbody.innerHTML = '<tr><td colspan="6"><div class="empty">暂无历史记录，<a href="/" style="color:var(--accent)">去分析一条句子</a></div></td></tr>';
+      return;
+    }
+    tbody.innerHTML = data.map(r => `
+      <tr style="animation:fadeUp .3s ease both">
+        <td style="font-family:var(--mono);font-size:12px;color:var(--muted)">${r.sentence_id}</td>
+        <td><div class="sentence-text">${r.sentence}</div></td>
+        <td style="font-family:var(--mono);font-size:12px">${r.sentence_length || '—'}</td>
+        <td><span class="badge badge-entity">${r.entity_count} 个</span></td>
+        <td><span class="badge badge-ambig">${r.ambiguous_count} 个</span></td>
+        <td><a href="/result/${r.sentence_id}" class="btn-view">查看结果 →</a></td>
+      </tr>`).join('');
+  } catch(e) {
+    document.getElementById('hist-tbody').innerHTML =
+      `<tr><td colspan="6"><div class="empty">加载失败：${e.message}</div></td></tr>`;
+  }
+}
+loadHistory();
+</script>
+</body>
+</html>

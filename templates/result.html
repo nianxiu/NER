@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>分析结果 · 实体消歧系统</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg:#080c14; --surface:#0d1520; --card:#111927; --border:#1e2d42;
+    --accent:#00d4ff; --accent2:#7b4fff; --accent3:#00ff9d; --accent4:#ffb800;
+    --text:#c8d8e8; --muted:#4a6080; --danger:#ff4d6d;
+    --mono:'JetBrains Mono',monospace; --serif:'Noto Serif SC',serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--bg);color:var(--text);font-family:var(--serif);min-height:100vh;}
+  body::before{
+    content:'';position:fixed;inset:0;
+    background-image:linear-gradient(var(--border) 1px,transparent 1px),
+                     linear-gradient(90deg,var(--border) 1px,transparent 1px);
+    background-size:48px 48px;opacity:.25;pointer-events:none;z-index:0;
+  }
+
+  /* NAV */
+  nav{
+    position:fixed;top:0;left:0;right:0;z-index:100;
+    display:flex;align-items:center;justify-content:space-between;
+    padding:0 48px;height:64px;
+    background:rgba(8,12,20,.9);backdrop-filter:blur(12px);
+    border-bottom:1px solid var(--border);
+  }
+  .nav-logo{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.15em;text-transform:uppercase;}
+  .nav-links{display:flex;gap:24px;}
+  .nav-links a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;letter-spacing:.1em;text-transform:uppercase;transition:color .2s;}
+  .nav-links a:hover{color:var(--accent);}
+  .sentence-badge{
+    font-family:var(--mono);font-size:12px;
+    background:rgba(0,212,255,.08);border:1px solid rgba(0,212,255,.2);
+    border-radius:4px;padding:4px 12px;color:var(--accent);
+    max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+
+  /* LAYOUT */
+  .page{max-width:1280px;margin:0 auto;padding:88px 24px 60px;position:relative;z-index:1;}
+
+  /* SECTION */
+  .section{margin-bottom:40px;animation:fadeUp .5s ease both;}
+  .section-header{
+    display:flex;align-items:center;gap:16px;margin-bottom:20px;
+    padding-bottom:12px;border-bottom:1px solid var(--border);
+  }
+  .section-num{
+    font-family:var(--mono);font-size:11px;
+    background:var(--accent);color:#000;
+    padding:3px 8px;border-radius:3px;font-weight:600;
+  }
+  .section-title{font-size:18px;font-weight:700;letter-spacing:-.01em;}
+  .section-sub{font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.08em;}
+
+  /* CARD */
+  .card{
+    background:var(--card);border:1px solid var(--border);
+    border-radius:10px;padding:24px;position:relative;overflow:hidden;
+  }
+  .card::before{
+    content:'';position:absolute;top:0;left:0;right:0;height:1px;
+    background:linear-gradient(90deg,transparent,var(--accent),transparent);
+    opacity:.3;
+  }
+
+  /* SENTENCE DISPLAY */
+  .char-grid{
+    display:flex;flex-wrap:wrap;gap:8px;
+    padding:20px;background:var(--surface);border-radius:8px;
+  }
+  .char-token{
+    display:flex;flex-direction:column;align-items:center;gap:4px;
+    min-width:44px;cursor:pointer;transition:transform .2s;
+  }
+  .char-token:hover{transform:translateY(-3px);}
+  .char-glyph{
+    width:44px;height:44px;display:flex;align-items:center;justify-content:center;
+    font-size:20px;border-radius:8px;border:1px solid var(--border);
+    background:var(--card);transition:all .2s;font-family:var(--serif);
+  }
+  .char-label{
+    font-family:var(--mono);font-size:9px;letter-spacing:.05em;
+    padding:2px 6px;border-radius:3px;text-align:center;
+    transition:all .2s;
+  }
+  .char-idx{font-family:var(--mono);font-size:9px;color:var(--muted);}
+
+  /* BIO label colors */
+  .bio-B-name       {background:rgba(0,212,255,.2);color:var(--accent);border-color:var(--accent)!important;}
+  .bio-I-name       {background:rgba(0,212,255,.1);color:var(--accent);}
+  .bio-B-company    {background:rgba(123,79,255,.2);color:var(--accent2);border-color:var(--accent2)!important;}
+  .bio-I-company    {background:rgba(123,79,255,.1);color:var(--accent2);}
+  .bio-B-position   {background:rgba(255,184,0,.2);color:var(--accent4);border-color:var(--accent4)!important;}
+  .bio-I-position   {background:rgba(255,184,0,.1);color:var(--accent4);}
+  .bio-B-address    {background:rgba(0,255,157,.2);color:var(--accent3);border-color:var(--accent3)!important;}
+  .bio-I-address    {background:rgba(0,255,157,.1);color:var(--accent3);}
+  .bio-O            {background:transparent;color:var(--muted);}
+  .lbl-B-name       {background:rgba(0,212,255,.15);color:var(--accent);}
+  .lbl-I-name       {background:rgba(0,212,255,.08);color:var(--accent);}
+  .lbl-B-company    {background:rgba(123,79,255,.15);color:var(--accent2);}
+  .lbl-I-company    {background:rgba(123,79,255,.08);color:var(--accent2);}
+  .lbl-B-position   {background:rgba(255,184,0,.15);color:var(--accent4);}
+  .lbl-I-position   {background:rgba(255,184,0,.08);color:var(--accent4);}
+  .lbl-O            {background:transparent;color:var(--muted);}
+
+  /* GRID 2-col */
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px;}
+  @media(max-width:768px){.grid-2{grid-template-columns:1fr;}}
+
+  /* GATE TABLE */
+  .gate-table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px;}
+  .gate-table th{
+    padding:8px 12px;text-align:left;color:var(--muted);
+    font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    border-bottom:1px solid var(--border);
+  }
+  .gate-table td{padding:8px 12px;border-bottom:1px solid rgba(30,45,66,.5);}
+  .gate-table tr:last-child td{border-bottom:none;}
+  .gate-table tr:hover td{background:rgba(0,212,255,.03);}
+  .gate-bar-wrap{display:flex;align-items:center;gap:8px;}
+  .gate-bar-bg{flex:1;height:6px;background:var(--border);border-radius:3px;overflow:hidden;}
+  .gate-bar-fill{height:100%;border-radius:3px;transition:width .4s ease;}
+  .gate-val{width:38px;text-align:right;color:var(--text);}
+  .gate-char{color:var(--accent);font-weight:600;}
+
+  /* EMISSION CHART */
+  .emission-panel{display:flex;flex-direction:column;gap:6px;max-height:320px;overflow-y:auto;}
+  .emission-row{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:11px;}
+  .emission-label{width:110px;color:var(--muted);flex-shrink:0;}
+  .emission-bar-wrap{flex:1;height:14px;background:var(--surface);border-radius:3px;overflow:hidden;}
+  .emission-bar{height:100%;border-radius:3px;transition:width .5s ease;}
+  .emission-score{width:54px;text-align:right;color:var(--text);}
+  .emission-bar.positive{background:linear-gradient(90deg,var(--accent2),var(--accent));}
+  .emission-bar.negative{background:linear-gradient(90deg,var(--danger),rgba(255,77,109,.4));}
+
+  /* ENTITY CARDS */
+  .entity-list{display:flex;flex-wrap:wrap;gap:12px;}
+  .entity-card{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:14px 18px;min-width:140px;
+    transition:all .2s;cursor:default;
+  }
+  .entity-card:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,.3);}
+  .entity-text{font-size:20px;font-weight:700;margin-bottom:4px;}
+  .entity-meta{font-family:var(--mono);font-size:11px;color:var(--muted);}
+  .entity-type{
+    display:inline-block;font-family:var(--mono);font-size:10px;
+    padding:2px 8px;border-radius:3px;margin-bottom:6px;
+  }
+  .entity-ambiguous{
+    font-family:var(--mono);font-size:10px;color:var(--accent4);
+    background:rgba(255,184,0,.1);padding:2px 6px;border-radius:3px;
+    display:inline-block;margin-top:4px;
+  }
+
+  /* LOSS BOX */
+  .loss-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:20px;}
+  .loss-item{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:16px;text-align:center;
+  }
+  .loss-value{font-family:var(--mono);font-size:22px;font-weight:600;color:var(--accent);}
+  .loss-label{font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:6px;letter-spacing:.08em;text-transform:uppercase;}
+
+  /* DISAMBIGUATION */
+  .path-graph{
+    background:var(--surface);border-radius:8px;padding:20px;
+    overflow-x:auto;
+  }
+  .path-row{display:flex;align-items:flex-start;gap:0;margin-bottom:8px;}
+  .path-col{display:flex;flex-direction:column;align-items:center;gap:4px;}
+  .path-node{
+    background:var(--card);border:1px solid var(--border);
+    border-radius:6px;padding:6px 10px;
+    font-family:var(--mono);font-size:10px;color:var(--muted);
+    white-space:nowrap;min-width:70px;text-align:center;
+  }
+  .path-node.best{border-color:var(--accent3);color:var(--accent3);background:rgba(0,255,157,.07);}
+  .path-arrow{font-size:16px;color:var(--border);padding:0 6px;margin-top:12px;}
+
+  /* HOWNET */
+  .sememe-block{
+    background:var(--surface);border:1px solid var(--border);
+    border-radius:8px;padding:16px;margin-bottom:12px;
+  }
+  .sememe-word{font-size:18px;font-weight:700;margin-bottom:10px;}
+  .sememe-list{display:flex;flex-direction:column;gap:6px;}
+  .sememe-item{
+    display:flex;align-items:center;gap:8px;
+    font-family:var(--mono);font-size:12px;
+  }
+  .sememe-idx{
+    width:20px;height:20px;display:flex;align-items:center;justify-content:center;
+    background:rgba(123,79,255,.2);color:var(--accent2);border-radius:3px;
+    font-size:10px;flex-shrink:0;
+  }
+  .sememe-tags{display:flex;flex-wrap:wrap;gap:4px;}
+  .sememe-tag{
+    background:rgba(0,212,255,.08);border:1px solid rgba(0,212,255,.15);
+    color:var(--text);border-radius:4px;padding:2px 8px;font-size:11px;
+  }
+
+  /* TABS */
+  .tab-bar{display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:20px;}
+  .tab-btn{
+    font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+    padding:10px 20px;background:none;border:none;color:var(--muted);
+    cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .2s;
+  }
+  .tab-btn.active{color:var(--accent);border-bottom-color:var(--accent);}
+  .tab-pane{display:none;}
+  .tab-pane.active{display:block;}
+
+  /* LOADING */
+  .loading-overlay{
+    position:fixed;inset:0;background:var(--bg);z-index:200;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;
+  }
+  .loading-spinner{
+    width:40px;height:40px;border:3px solid var(--border);
+    border-top-color:var(--accent);border-radius:50%;animation:spin 1s linear infinite;
+  }
+  .loading-text{font-family:var(--mono);font-size:13px;color:var(--muted);}
+
+  /* SCROLLBAR */
+  ::-webkit-scrollbar{width:6px;height:6px;}
+  ::-webkit-scrollbar-track{background:var(--surface);}
+  ::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px;}
+  ::-webkit-scrollbar-thumb:hover{background:var(--muted);}
+
+  /* ANIM */
+  @keyframes fadeUp{from{opacity:0;transform:translateY(12px);}to{opacity:1;transform:translateY(0);}}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .s1{animation-delay:.05s;} .s2{animation-delay:.1s;} .s3{animation-delay:.15s;}
+  .s4{animation-delay:.2s;}  .s5{animation-delay:.25s;} .s6{animation-delay:.3s;}
+</style>
+</head>
+<body>
+
+<!-- Loading -->
+<div class="loading-overlay" id="loading-overlay">
+  <div class="loading-spinner"></div>
+  <div class="loading-text">加载分析结果...</div>
+</div>
+
+<nav>
+  <span class="nav-logo">⬡ EntityDisambiguation</span>
+  <div id="sentence-badge" class="sentence-badge">加载中...</div>
+  <div class="nav-links">
+    <a href="/">← 重新分析</a>
+    <a href="/history">历史记录</a>
+  </div>
+</nav>
+
+<div class="page" id="page-content" style="display:none">
+
+  <!-- ① 输入句子 & BIO序列 -->
+  <div class="section s1">
+    <div class="section-header">
+      <span class="section-num">01</span>
+      <div>
+        <div class="section-title">字符级 BIO 标注结果</div>
+        <div class="section-sub">CRF VITERBI DECODED SEQUENCE</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="char-grid" id="char-grid"></div>
+    </div>
+  </div>
+
+  <!-- ② BiLSTM 门值可视化 -->
+  <div class="section s2">
+    <div class="section-header">
+      <span class="section-num">02</span>
+      <div>
+        <div class="section-title">BiLSTM 门值与发射分数</div>
+        <div class="section-sub">GATE VALUES · EMISSION SCORES</div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="tab-bar">
+          <button class="tab-btn active" onclick="switchGateTab('forward',this)">前向 →</button>
+          <button class="tab-btn" onclick="switchGateTab('backward',this)">← 后向</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="gate-table" id="gate-table">
+            <thead>
+              <tr>
+                <th>字符</th>
+                <th>输入门 i</th>
+                <th>遗忘门 f</th>
+                <th>候选 g</th>
+                <th>输出门 o</th>
+              </tr>
+            </thead>
+            <tbody id="gate-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">
+          发射分数 — 点击字符切换
+        </div>
+        <div id="emission-panel" class="emission-panel"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ③ CRF 损失函数 -->
+  <div class="section s3">
+    <div class="section-header">
+      <span class="section-num">03</span>
+      <div>
+        <div class="section-title">CRF 损失函数计算</div>
+        <div class="section-sub">NEGATIVE LOG-LIKELIHOOD</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="loss-grid" id="loss-grid"></div>
+      <div id="label-compare"></div>
+    </div>
+  </div>
+
+  <!-- ④ 实体识别结果 -->
+  <div class="section s4">
+    <div class="section-header">
+      <span class="section-num">04</span>
+      <div>
+        <div class="section-title">实体识别结果</div>
+        <div class="section-sub">IDENTIFIED NAMED ENTITIES</div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="entity-list" id="entity-list"></div>
+    </div>
+  </div>
+
+  <!-- ⑤ HowNet 义原分析 -->
+  <div class="section s5" id="section-hownet" style="display:none">
+    <div class="section-header">
+      <span class="section-num">05</span>
+      <div>
+        <div class="section-title">HowNet 义原分析</div>
+        <div class="section-sub">SEMEME SENSE ANALYSIS</div>
+      </div>
+    </div>
+    <div class="card">
+      <div id="hownet-panel"></div>
+    </div>
+  </div>
+
+  <!-- ⑥ 最短路径消歧 -->
+  <div class="section s6" id="section-disam" style="display:none">
+    <div class="section-header">
+      <span class="section-num">06</span>
+      <div>
+        <div class="section-title">最短路径消歧结果</div>
+        <div class="section-sub">DIJKSTRA SHORTEST PATH DISAMBIGUATION</div>
+      </div>
+    </div>
+    <div class="card">
+      <div id="disam-panel"></div>
+    </div>
+  </div>
+
+</div><!-- /page -->
+
+<script>
+const SID = {{ sentence_id }};
+let bilstmData = [], gateDir = 'forward', selectedChar = 0;
+
+async function loadAll() {
+  try {
+    const [sentRes, bioRes, bilstmRes, lossRes, entRes, disambRes] = await Promise.all([
+      fetch(`/api/sentence/${SID}`).then(r=>r.json()),
+      fetch(`/api/crf_bio/${SID}`).then(r=>r.json()),
+      fetch(`/api/bilstm/${SID}`).then(r=>r.json()),
+      fetch(`/api/crf_loss/${SID}`).then(r=>r.json()),
+      fetch(`/api/entities/${SID}`).then(r=>r.json()),
+      fetch(`/api/disambiguation/${SID}`).then(r=>r.json()),
+    ]);
+
+    bilstmData = bilstmRes;
+
+    // Badge
+    document.getElementById('sentence-badge').textContent = sentRes.sentence || '';
+
+    // Render sections
+    renderCharGrid(bioRes, sentRes.sentence || '');
+    renderGateTable(bilstmRes, 'forward');
+    renderEmission(bilstmRes, 0);
+    renderLoss(lossRes);
+    renderEntities(entRes);
+    renderDisambiguation(disambRes);
+
+    document.getElementById('loading-overlay').style.display = 'none';
+    document.getElementById('page-content').style.display = 'block';
+  } catch(e) {
+    document.querySelector('.loading-text').textContent = '加载失败：' + e.message;
+  }
+}
+
+/* ── BIO 字符网格 ── */
+function renderCharGrid(bioRows, sentence) {
+  const grid = document.getElementById('char-grid');
+  grid.innerHTML = '';
+  bioRows.forEach((row, idx) => {
+    const label = row.bio_label || 'O';
+    const bioClass = 'bio-' + label;
+    const lblClass = 'lbl-' + label;
+    const div = document.createElement('div');
+    div.className = 'char-token';
+    div.onclick = () => { selectedChar = idx; renderEmission(bilstmData, idx); highlightChar(idx); };
+    div.innerHTML = `
+      <div class="char-glyph ${bioClass}">${row.character}</div>
+      <div class="char-label ${lblClass}">${label}</div>
+      <div class="char-idx">${idx}</div>`;
+    grid.appendChild(div);
+  });
+}
+
+function highlightChar(idx) {
+  document.querySelectorAll('.char-token').forEach((el, i) => {
+    el.style.opacity = i === idx ? '1' : '0.5';
+    el.style.transform = i === idx ? 'translateY(-4px) scale(1.05)' : '';
+  });
+}
+
+/* ── 门值表格 ── */
+function gateColor(val) {
+  const v = Math.max(0, Math.min(1, Math.abs(val)));
+  if (val >= 0) return `rgba(0,212,255,${0.3 + v * 0.7})`;
+  return `rgba(255,77,109,${0.3 + v * 0.7})`;
+}
+
+function renderGateTable(rows, dir) {
+  const tbody = document.getElementById('gate-tbody');
+  tbody.innerHTML = '';
+  rows.forEach(row => {
+    const i = dir==='forward' ? row.input_gate_forward  : row.input_gate_backward;
+    const f = dir==='forward' ? row.forget_gate_forward : row.forget_gate_backward;
+    const g = dir==='forward' ? row.cell_gate_forward   : row.cell_gate_backward;
+    const o = dir==='forward' ? row.output_gate_forward : row.output_gate_backward;
+    const fmtBar = (v) => {
+      if (v === null || v === undefined) return '<span style="color:var(--muted)">—</span>';
+      const pct = Math.abs(v) * 100;
+      return `<div class="gate-bar-wrap">
+        <div class="gate-bar-bg"><div class="gate-bar-fill" style="width:${pct}%;background:${gateColor(v)}"></div></div>
+        <span class="gate-val">${v.toFixed(3)}</span>
+      </div>`;
+    };
+    tbody.innerHTML += `<tr>
+      <td class="gate-char">${row.character}</td>
+      <td>${fmtBar(i)}</td><td>${fmtBar(f)}</td><td>${fmtBar(g)}</td><td>${fmtBar(o)}</td>
+    </tr>`;
+  });
+}
+
+function switchGateTab(dir, btn) {
+  gateDir = dir;
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  renderGateTable(bilstmData, dir);
+}
+
+/* ── 发射分数面板 ── */
+function renderEmission(rows, idx) {
+  const row = rows[idx];
+  if (!row) return;
+  const panel = document.getElementById('emission-panel');
+  const scores = row.emission_scores || {};
+  const entries = Object.entries(scores).sort((a,b) => b[1]-a[1]);
+  if (!entries.length) { panel.innerHTML = '<div style="color:var(--muted);font-family:var(--mono);font-size:12px;">无数据</div>'; return; }
+  const maxAbs = Math.max(...entries.map(([,v]) => Math.abs(v)));
+  panel.innerHTML = `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;">字符 "<span style="color:var(--accent)">${row.character}</span>" 的发射分数</div>`;
+  entries.forEach(([label, score]) => {
+    const pct = maxAbs ? (Math.abs(score) / maxAbs * 100) : 0;
+    const isPos = score >= 0;
+    panel.innerHTML += `<div class="emission-row">
+      <div class="emission-label">${label}</div>
+      <div class="emission-bar-wrap">
+        <div class="emission-bar ${isPos?'positive':'negative'}" style="width:${pct}%"></div>
+      </div>
+      <div class="emission-score">${score.toFixed(3)}</div>
+    </div>`;
+  });
+}
+
+/* ── CRF 损失 ── */
+function renderLoss(data) {
+  if (!data || !data.gold_score) return;
+  document.getElementById('loss-grid').innerHTML = `
+    <div class="loss-item">
+      <div class="loss-value">${(data.gold_score||0).toFixed(4)}</div>
+      <div class="loss-label">真实路径得分 score(X,y)</div>
+    </div>
+    <div class="loss-item">
+      <div class="loss-value" style="color:var(--accent2)">${(data.partition_function||0).toFixed(4)}</div>
+      <div class="loss-label">配分函数 log Z(X)</div>
+    </div>
+    <div class="loss-item">
+      <div class="loss-value" style="color:var(--accent3)">${(data.negative_log_likelihood||0).toFixed(4)}</div>
+      <div class="loss-label">NLL 损失</div>
+    </div>`;
+
+  const gold = data.gold_labels || [];
+  const pred = data.predicted_labels || [];
+  if (!gold.length) return;
+  let html = `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:8px;letter-spacing:.08em;text-transform:uppercase;">标签序列对比</div>
+  <div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px;">`;
+  gold.forEach((l,i) => {
+    const match = l === (pred[i]||'');
+    html += `<span style="font-family:var(--mono);font-size:10px;padding:3px 6px;border-radius:3px;
+      background:${match?'rgba(0,255,157,.1)':'rgba(255,77,109,.1)'};
+      color:${match?'var(--accent3)':'var(--danger)'};border:1px solid ${match?'rgba(0,255,157,.2)':'rgba(255,77,109,.2)'}">
+      ${l}</span>`;
+  });
+  html += '</div>';
+  document.getElementById('label-compare').innerHTML = html;
+}
+
+/* ── 实体列表 ── */
+const typeColors = {
+  name:'{color:var(--accent);background:rgba(0,212,255,.15)}',
+  company:'{color:var(--accent2);background:rgba(123,79,255,.15)}',
+  position:'{color:var(--accent4);background:rgba(255,184,0,.15)}',
+  address:'{color:var(--accent3);background:rgba(0,255,157,.15)}'
+};
+function entityStyle(t) {
+  return typeColors[t] || '{color:var(--text);background:rgba(255,255,255,.05)}';
+}
+
+function renderEntities(rows) {
+  const list = document.getElementById('entity-list');
+  if (!rows.length) {
+    list.innerHTML = '<div style="color:var(--muted);font-family:var(--mono);font-size:12px;">未识别到实体</div>';
+    return;
+  }
+  list.innerHTML = rows.map(e => `
+    <div class="entity-card">
+      <div class="entity-type" style="${entityStyle(e.entity_label).replace('{','').replace('}','')}">${e.entity_label}</div>
+      <div class="entity-text">${e.entity_text}</div>
+      <div class="entity-meta">位置 [${e.start_position}, ${e.end_position}]</div>
+      ${e.is_ambiguous ? '<div class="entity-ambiguous">⚡ 歧义实体</div>' : ''}
+    </div>`).join('');
+}
+
+/* ── 消歧结果 ── */
+function renderDisambiguation(data) {
+  // HowNet
+  if (data.hownet && data.hownet.length) {
+    document.getElementById('section-hownet').style.display = 'block';
+    const panel = document.getElementById('hownet-panel');
+    panel.innerHTML = data.hownet.map(h => {
+      const sememes = h.all_sememes || [];
+      return `<div class="sememe-block">
+        <div class="sememe-word">${h.word}
+          <span style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:12px;">${h.sense_count} 个义项</span>
+        </div>
+        <div class="sememe-list">
+          ${sememes.map((s,i) => `
+          <div class="sememe-item">
+            <div class="sememe-idx">${i+1}</div>
+            <div class="sememe-tags">${s.map(t=>`<span class="sememe-tag">${t}</span>`).join('')}</div>
+          </div>`).join('')}
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  // 最短路径
+  if (data.shortest_paths && data.shortest_paths.length) {
+    document.getElementById('section-disam').style.display = 'block';
+    const panel = document.getElementById('disam-panel');
+    let html = `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:16px;">
+      Dijkstra 最短路径算法选择每个词的最优义项（权重 = 1 - 语义相似度）</div>
+      <div style="display:flex;flex-wrap:wrap;gap:12px;">`;
+    data.shortest_paths.forEach(p => {
+      html += `<div class="path-node best">
+        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px">${p.segment}</div>
+        <div style="color:var(--accent3)">义项 #${(p.node_index||0)+1}</div>
+        ${p.shortest_path_length!==null?`<div style="color:var(--muted);font-size:10px">路径长 ${(p.shortest_path_length||0).toFixed(3)}</div>`:''}
+      </div>`;
+    });
+    html += '</div>';
+
+    // 评分表
+    if (data.scores && data.scores.length) {
+      html += `<div style="margin-top:20px;font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">语义相似度得分</div>
+        <table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否最大</th></tr></thead><tbody>
+        ${data.scores.map(s=>`<tr>
+          <td style="color:var(--accent)">${s.amb_segment||'—'}</td>
+          <td>${s.ref_segment||'—'}</td>
+          <td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td>
+          <td>${s.isMax==='Y'?'<span style="color:var(--accent3)">✓ 最大</span>':'—'}</td>
+        </tr>`).join('')}
+        </tbody></table>`;
+    }
+    panel.innerHTML = html;
+  }
+}
+
+loadAll();
+</script>
+</body>
+</html>
