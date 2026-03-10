@@ -4,18 +4,20 @@
 
 ```
 ner_system/
-├── app.py                  # Flask 主应用（页面路由 + API 接口）
-├── entity_system.py        # 核心系统（模型推理 + 数据库写入）
-├── requirements.txt        # Python 依赖
+├── app.py                      # Flask 主应用（路由 + API + 权限控制）
+├── entity_system.py            # 核心推理系统（模型 + 数据库写入）
+├── add_users_table.sql         # 用户表 SQL（首次部署时执行）
+├── requirements.txt
 ├── templates/
-│   ├── index.html          # 主页（输入界面）
-│   ├── result.html         # 结果可视化页
-│   └── history.html        # 历史记录页
-└── BiLSTM_CRF/             # 模型文件（复制过来）
-    ├── model.py
-    ├── data_processor.py
-    └── model.bin
+│   ├── login.html              # 登录页（用户/管理员双入口）
+│   ├── index.html              # 用户端主页（提交句子）
+│   ├── result.html             # 用户端结果可视化页
+│   ├── history.html            # 用户端历史记录页
+│   └── admin.html              # 管理端后台（完整 CRUD）
+└── BiLSTM_CRF/                 # 模型文件目录
 ```
+
+---
 
 ## 快速启动
 
@@ -26,68 +28,87 @@ pip install -r requirements.txt
 
 ### 2. 导入数据库
 ```bash
+# 主数据库（如尚未导入）
 mysql -u root -p < merged_entitydisambiguation.sql
+
+# 用户表（首次部署必须执行！）
+mysql -u root -p < add_users_table.sql
 ```
 
-### 3. 修改数据库配置
-编辑 `app.py` 和 `entity_system.py` 中的 `DB_CONFIG`：
+### 3. 修改 DB_CONFIG 密码
+`app.py` 和 `entity_system.py` 中各有一处：
 ```python
 DB_CONFIG = {
-    'host': '127.0.0.1',
-    'port': 3306,
-    'user': 'root',
-    'password': '你的密码',
-    'database': 'entitydisambiguation',
+    ...
+    'password': '你的MySQL密码',
     ...
 }
 ```
 
-### 4. 设置模型路径（环境变量或直接修改代码）
-```bash
-# 方式一：环境变量
-export MODEL_PATH=BiLSTM_CRF/model.bin
-export VOCAB_PATH=data/cluener_public/vocab.pkl
-export LABEL_MAP_PATH=data/cluener_public/label_map.json
-export BERT_PATH=bert-base-chinese
-
-# 方式二：直接修改 app.py 中的路径
-```
-
-### 5. 启动应用
+### 4. 启动
 ```bash
 python app.py
+# 访问 http://localhost:5000
 ```
-访问 http://localhost:5000
 
 ---
 
-## API 接口说明
+## 账号说明
 
+| 账号   | 密码       | 角色      | 入口                    |
+|--------|-----------|-----------|------------------------|
+| admin  | admin123  | 管理员    | 登录页 → 管理员登录 tab  |
+| user1  | user123   | 普通用户  | 登录页 → 用户登录 tab    |
+
+> 管理端入口：http://localhost:5000/admin
+
+---
+
+## 权限设计
+
+| 功能                  | 普通用户 | 管理员 |
+|----------------------|---------|-------|
+| 提交句子、分析         | ✅      | ✅    |
+| 查看自己的分析结果      | ✅      | ✅    |
+| 历史记录              | ✅      | ✅    |
+| 句子记录增删改查        | ❌      | ✅    |
+| 实体识别结果增删改查    | ❌      | ✅    |
+| 消歧结果增删改查        | ❌      | ✅    |
+| 用户账号管理           | ❌      | ✅    |
+| 数据仪表盘             | ❌      | ✅    |
+
+---
+
+## API 接口一览
+
+### 认证
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/analyze` | POST | 分析句子，写入数据库，返回 sentence_id |
-| `/api/sentence/<id>` | GET | 获取句子基本信息 |
-| `/api/embeddings/<id>` | GET | 获取字嵌入向量 |
-| `/api/bilstm/<id>` | GET | 获取 BiLSTM 门值 + 发射分数 |
-| `/api/crf_bio/<id>` | GET | 获取 CRF BIO 标签序列 |
-| `/api/crf_loss/<id>` | GET | 获取 CRF 损失函数计算结果 |
-| `/api/entities/<id>` | GET | 获取识别出的实体列表 |
-| `/api/disambiguation/<id>` | GET | 获取消歧结果 |
-| `/api/history` | GET | 获取历史记录列表 |
+| `/api/login` | POST | 登录，返回角色 |
+| `/api/logout` | POST | 退出登录 |
+| `/api/me` | GET | 获取当前登录用户信息 |
 
----
+### 用户端（需登录）
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/analyze` | POST | 提交句子分析 |
+| `/api/sentence/<id>` | GET | 查询句子信息 |
+| `/api/bilstm/<id>` | GET | BiLSTM 门值 |
+| `/api/crf_bio/<id>` | GET | BIO 标签序列 |
+| `/api/crf_loss/<id>` | GET | CRF 损失 |
+| `/api/entities/<id>` | GET | 实体列表 |
+| `/api/disambiguation/<id>` | GET | 消歧结果 |
+| `/api/history` | GET | 历史记录 |
 
-## 数据库写入对应关系
-
-| 计算步骤 | 写入的表 |
-|---------|---------|
-| 输入句子 | `sentences` |
-| Embedding 层 | `char_embeddings` |
-| BiLSTM 前/后向门值 | `bilstm_outputs` |
-| CRF Viterbi 解码 | `crf_bio_sequences` |
-| CRF 损失函数 | `crf_loss` |
-| 实体提取 | `identified_entities` |
-| jieba 分词 | `text_segmentation` |
-| HowNet 义原 | `hownet_queries` |
-| 语义网络图 | `network_nodes`, `network_edges` |
-| 最短路径消歧 | `shortest_path` |
+### 管理端（需 admin 角色）
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/admin/stats` | GET | 统计数据 |
+| `/api/admin/sentences` | GET | 分页查询句子 |
+| `/api/admin/sentences/<id>` | PUT/DELETE | 修改/删除句子 |
+| `/api/admin/entities` | GET | 分页查询实体 |
+| `/api/admin/entities/<id>` | PUT/DELETE | 修改/删除实体 |
+| `/api/admin/disambig` | GET | 分页查询消歧结果 |
+| `/api/admin/disambig/<id>` | PUT/DELETE | 修改/删除消歧结果 |
+| `/api/admin/users` | GET/POST | 查询/新建用户 |
+| `/api/admin/users/<id>` | PUT/DELETE | 修改/删除用户 |

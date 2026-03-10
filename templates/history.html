@@ -40,6 +40,8 @@
   <div class="nav-links">
     <a href="/">分析</a>
     <a href="/history" class="active">历史记录</a>
+    <span id="nav-username" style="color:var(--accent3);font-size:11px;letter-spacing:.1em;"></span>
+    <a href="#" onclick="logout();return false;" style="color:var(--danger);">退出</a>
   </div>
 </nav>
 
@@ -92,6 +94,17 @@ async function loadHistory() {
   }
 }
 loadHistory();
+
+async function logout() {
+  await fetch('/api/logout', {method:'POST'});
+  window.location.href = '/login';
+}
+
+(async () => {
+  const me = await fetch('/api/me').then(r=>r.json());
+  if (!me.logged_in) { window.location.href='/login'; return; }
+  document.getElementById('nav-username').textContent = '👤 ' + me.username;
+})();
 </script>
 </body>
 </html>

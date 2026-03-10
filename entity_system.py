@@ -25,7 +25,7 @@ DB_CONFIG = {
     'port': 3306,
     'user': 'root',
     'password': 'password',           # ← 修改为你的密码
-    'database': 'ner_system',
+    'database': 'entitydisambiguation',
     'charset': 'utf8mb4',
     'cursorclass': pymysql.cursors.DictCursor
 }
