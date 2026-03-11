@@ -315,10 +315,43 @@
     </div>
   </div>
 
-  <!-- ③ CRF 损失函数 -->
-  <div class="section s3">
+  <!-- ③ CRF Viterbi 解码热力图 -->
+  <div class="section s3" id="section-viterbi">
     <div class="section-header">
       <span class="section-num">03</span>
+      <div>
+        <div class="section-title">CRF Viterbi 解码过程</div>
+        <div class="section-sub">VITERBI DECODING HEATMAP · CLICK COLUMN TO INSPECT</div>
+      </div>
+    </div>
+    <div class="card" id="viterbi-card">
+      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:16px;letter-spacing:.08em;">
+        每列为一个字符，每行为一个标签，颜色越亮代表 Viterbi 累计得分越高，<span style="color:var(--accent3)">绿色边框</span>为最终解码路径
+      </div>
+      <!-- 热力图主体 -->
+      <div style="overflow-x:auto;">
+        <div id="viterbi-heatmap" style="display:flex;gap:3px;align-items:flex-start;padding-bottom:8px;"></div>
+      </div>
+      <!-- 底部详情面板 -->
+      <div id="viterbi-detail" style="margin-top:20px;display:none;">
+        <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">
+          时间步 <span id="vd-step" style="color:var(--accent)">—</span> · 字符
+          <span id="vd-char" style="color:var(--accent);font-size:14px;margin:0 4px;"></span> · 预测标签
+          <span id="vd-pred" style="color:var(--accent3)">—</span>
+        </div>
+        <div id="vd-bars" class="emission-panel"></div>
+        <div id="vd-prev" style="margin-top:14px;font-family:var(--mono);font-size:11px;color:var(--muted);">
+          <span style="letter-spacing:.08em;text-transform:uppercase;">最优前驱标签</span>
+          <div id="vd-prev-tags" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ③→④ CRF 损失函数 -->
+  <div class="section s3">
+    <div class="section-header">
+      <span class="section-num">04</span>
       <div>
         <div class="section-title">CRF 损失函数计算</div>
         <div class="section-sub">NEGATIVE LOG-LIKELIHOOD</div>
@@ -333,7 +366,7 @@
   <!-- ④ 实体识别结果 -->
   <div class="section s4">
     <div class="section-header">
-      <span class="section-num">04</span>
+      <span class="section-num">05</span>
       <div>
         <div class="section-title">实体识别结果</div>
         <div class="section-sub">IDENTIFIED NAMED ENTITIES</div>
@@ -347,7 +380,7 @@
   <!-- ⑤ HowNet 义原分析 -->
   <div class="section s5" id="section-hownet" style="display:none">
     <div class="section-header">
-      <span class="section-num">05</span>
+      <span class="section-num">06</span>
       <div>
         <div class="section-title">HowNet 义原分析</div>
         <div class="section-sub">SEMEME SENSE ANALYSIS</div>
@@ -361,7 +394,7 @@
   <!-- ⑥ 最短路径消歧 -->
   <div class="section s6" id="section-disam" style="display:none">
     <div class="section-header">
-      <span class="section-num">06</span>
+      <span class="section-num">07</span>
       <div>
         <div class="section-title">最短路径消歧结果</div>
         <div class="section-sub">DIJKSTRA SHORTEST PATH DISAMBIGUATION</div>
@@ -380,13 +413,14 @@ let bilstmData = [], gateDir = 'forward', selectedChar = 0;
 
 async function loadAll() {
   try {
-    const [sentRes, bioRes, bilstmRes, lossRes, entRes, disambRes] = await Promise.all([
+    const [sentRes, bioRes, bilstmRes, lossRes, entRes, disambRes, vitRes] = await Promise.all([
       fetch(`/api/sentence/${SID}`).then(r=>r.json()),
       fetch(`/api/crf_bio/${SID}`).then(r=>r.json()),
       fetch(`/api/bilstm/${SID}`).then(r=>r.json()),
       fetch(`/api/crf_loss/${SID}`).then(r=>r.json()),
       fetch(`/api/entities/${SID}`).then(r=>r.json()),
       fetch(`/api/disambiguation/${SID}`).then(r=>r.json()),
+      fetch(`/api/crf_viterbi/${SID}`).then(r=>r.json()),
     ]);
 
     bilstmData = bilstmRes;
@@ -400,6 +434,7 @@ async function loadAll() {
     renderEmission(bilstmRes, 0);
     renderLoss(lossRes);
     renderEntities(entRes);
+    renderViterbi(vitRes);
     renderDisambiguation(disambRes);
 
     document.getElementById('loading-overlay').style.display = 'none';
@@ -408,6 +443,140 @@ async function loadAll() {
     document.querySelector('.loading-text').textContent = '加载失败：' + e.message;
   }
 }
+
+/* ── Viterbi 热力图 ── */
+function renderViterbi(rows) {
+  const heatmap = document.getElementById('viterbi-heatmap');
+  if (!rows || !rows.length) {
+    heatmap.innerHTML = '<div style="color:var(--muted);font-family:var(--mono);font-size:12px;">暂无Viterbi数据</div>';
+    return;
+  }
+
+  // 收集所有标签名（排除 START/STOP）
+  const firstScores = rows[0].viterbi_scores || {};
+  const labelNames = Object.keys(firstScores);
+
+  // 计算全局得分范围用于归一化
+  let globalMin = Infinity, globalMax = -Infinity;
+  rows.forEach(r => {
+    Object.values(r.viterbi_scores || {}).forEach(v => {
+      if (v < globalMin) globalMin = v;
+      if (v > globalMax) globalMax = v;
+    });
+  });
+  const range = globalMax - globalMin || 1;
+
+  // 构建热力图：每列=一个时间步
+  heatmap.innerHTML = '';
+
+  // 左侧标签列
+  const labelCol = document.createElement('div');
+  labelCol.style.cssText = 'display:flex;flex-direction:column;gap:3px;flex-shrink:0;margin-right:6px;';
+  // 顶部字符占位
+  const placeholder = document.createElement('div');
+  placeholder.style.cssText = 'height:36px;';
+  labelCol.appendChild(placeholder);
+  labelNames.forEach(lbl => {
+    const el = document.createElement('div');
+    el.style.cssText = 'height:22px;display:flex;align-items:center;font-family:var(--mono);font-size:9px;color:var(--muted);white-space:nowrap;padding-right:8px;letter-spacing:.04em;';
+    el.textContent = lbl;
+    labelCol.appendChild(el);
+  });
+  heatmap.appendChild(labelCol);
+
+  // 每个时间步一列
+  rows.forEach((row, t) => {
+    const col = document.createElement('div');
+    col.style.cssText = 'display:flex;flex-direction:column;gap:3px;cursor:pointer;flex-shrink:0;';
+    col.onclick = () => showViterbiDetail(row, t, rows, labelNames, globalMin, range);
+
+    // 字符标题
+    const charEl = document.createElement('div');
+    charEl.style.cssText = `height:36px;width:36px;display:flex;align-items:center;justify-content:center;font-size:16px;font-family:var(--serif);border-radius:6px;border:1px solid var(--border);background:var(--card);transition:all .15s;`;
+    charEl.textContent = row.character;
+    col.appendChild(charEl);
+
+    // 各标签得分格子
+    const scores = row.viterbi_scores || {};
+    const predLabel = row.predicted_tag;
+
+    labelNames.forEach(lbl => {
+      const score = scores[lbl] ?? globalMin;
+      const norm = (score - globalMin) / range; // 0~1
+      const cell = document.createElement('div');
+      const isPath = lbl === predLabel;
+      const alpha = 0.1 + norm * 0.85;
+      const r = isPath ? 0 : Math.round(norm * 80);
+      const g = isPath ? Math.round(180 + norm * 75) : Math.round(norm * 180);
+      const b = isPath ? Math.round(100 + norm * 100) : Math.round(200 + norm * 55);
+      cell.style.cssText = `
+        width:36px;height:22px;border-radius:3px;
+        background:rgba(${r},${g},${b},${alpha});
+        border:1px solid ${isPath ? 'rgba(0,255,157,.6)' : 'transparent'};
+        transition:all .15s;
+        box-shadow:${isPath ? '0 0 6px rgba(0,255,157,.3)' : 'none'};
+      `;
+      col.appendChild(cell);
+    });
+
+    // hover 效果
+    col.addEventListener('mouseenter', () => {
+      charEl.style.borderColor = 'var(--accent)';
+      charEl.style.color = 'var(--accent)';
+    });
+    col.addEventListener('mouseleave', () => {
+      charEl.style.borderColor = 'var(--border)';
+      charEl.style.color = '';
+    });
+
+    heatmap.appendChild(col);
+  });
+}
+
+function showViterbiDetail(row, t, rows, labelNames, globalMin, range) {
+  document.getElementById('viterbi-detail').style.display = 'block';
+  document.getElementById('vd-step').textContent = t;
+  document.getElementById('vd-char').textContent = row.character;
+  document.getElementById('vd-pred').textContent = row.predicted_tag || '—';
+
+  // 得分条形图
+  const scores = row.viterbi_scores || {};
+  const entries = Object.entries(scores).sort((a,b) => b[1]-a[1]);
+  const maxScore = entries[0]?.[1] || 1;
+  const minScore = entries[entries.length-1]?.[1] || 0;
+  const scoreRange = maxScore - minScore || 1;
+  const panel = document.getElementById('vd-bars');
+  panel.innerHTML = entries.map(([lbl, score]) => {
+    const pct = ((score - minScore) / scoreRange * 100).toFixed(1);
+    const isPath = lbl === row.predicted_tag;
+    return `<div class="emission-row">
+      <div class="emission-label" style="${isPath?'color:var(--accent3);font-weight:600;':''}">${lbl}</div>
+      <div class="emission-bar-wrap">
+        <div class="emission-bar positive" style="width:${pct}%;${isPath?'background:linear-gradient(90deg,var(--accent3),rgba(0,255,157,.5));':''}"></div>
+      </div>
+      <div class="emission-score">${score.toFixed(3)}</div>
+    </div>`;
+  }).join('');
+
+  // 最优前驱标签
+  const prevTags = row.best_previous_tags || {};
+  const prevEl = document.getElementById('vd-prev-tags');
+  if (Object.keys(prevTags).length === 0) {
+    prevEl.innerHTML = '<span style="color:var(--muted);font-size:11px;">初始时间步，无前驱</span>';
+  } else {
+    prevEl.innerHTML = Object.entries(prevTags).map(([cur, prev]) =>
+      `<div style="font-family:var(--mono);font-size:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:4px 8px;">
+        <span style="color:var(--muted)">${prev}</span>
+        <span style="color:var(--border);margin:0 4px;">→</span>
+        <span style="color:var(--accent)">${cur}</span>
+      </div>`
+    ).join('');
+  }
+
+  // 滚动到详情
+  document.getElementById('viterbi-detail').scrollIntoView({behavior:'smooth', block:'nearest'});
+}
+
 
 /* ── BIO 字符网格 ── */
 function renderCharGrid(bioRows, sentence) {

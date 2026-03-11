@@ -17,7 +17,7 @@ from transformers import BertTokenizer, BertModel
 from BiLSTM_CRF.model import BiLSTM_CRF
 from BiLSTM_CRF.data_processor import get_vocab, get_label_map
 
-# ============================================================
+# ============================================================s
 # 数据库配置（与 app.py 保持一致）
 # ============================================================
 DB_CONFIG = {
@@ -203,7 +203,6 @@ class EntityDisambiguationSystem:
                     gate.get('g_fwd'), gate.get('o_fwd'),
                     gate.get('i_bwd'), gate.get('f_bwd'),
                     gate.get('g_bwd'), gate.get('o_bwd'),
-                    None, None, None, None, None,  # 向量字段留空（数据量大）
                     json.dumps(emission_dict, ensure_ascii=False)
                 ))
 
@@ -215,10 +214,8 @@ class EntityDisambiguationSystem:
                         cell_gate_forward,   output_gate_forward,
                         input_gate_backward, forget_gate_backward,
                         cell_gate_backward,  output_gate_backward,
-                        cell_state_forward,  hidden_state_forward,
-                        cell_state_backward, hidden_state_backward,
-                        concatenated_hidden, emission_scores)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                        emission_scores)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     bilstm_rows
                 )
 
@@ -267,6 +264,9 @@ class EntityDisambiguationSystem:
                     )
                 )
 
+            # ---- 保存 crf_computations（Viterbi解码中间过程）----
+            self._save_viterbi(conn, sentence_id, text, lstm_feats, labels)
+
         entities = self._extract_entities(text, labels)
 
         # ---- 保存 identified_entities ----
@@ -283,6 +283,78 @@ class EntityDisambiguationSystem:
                 e['entity_id'] = cur.lastrowid
 
         return entities, labels, lstm_feats
+
+    # ----------------------------------------------------------
+    # Viterbi 解码过程提取并写入 crf_computations
+    # ----------------------------------------------------------
+
+    def _save_viterbi(self, conn, sentence_id: int, text: str, lstm_feats, labels):
+        """
+        手动重现 Viterbi 解码过程，逐时间步记录：
+        - 每个标签的 viterbi_score（当前最优路径累计得分）
+        - 每个标签的 best_previous_tag（最优前驱标签，用于回溯）
+        - 该时间步的预测标签（最终路径上的标签）
+        """
+        import torch.nn.functional as F
+
+        crf = self.ner_model.crf
+        seq_len = lstm_feats.shape[1]
+        tagset_size = lstm_feats.shape[2]
+
+        # 转移矩阵 transitions[i][j] = 从标签j转移到标签i的得分
+        transitions = crf.transitions.detach().cpu()
+        START_TAG_IDX = self.label_map.get('<START>', tagset_size - 2)
+        STOP_TAG_IDX  = self.label_map.get('<STOP>',  tagset_size - 1)
+
+        feats = lstm_feats[0].detach().cpu()  # (seq_len, tagset_size)
+
+        # 初始化：t=0
+        # viterbi[j] = START→j 的得分 + 发射分数[0][j]
+        viterbi = transitions[:, START_TAG_IDX] + feats[0]  # (tagset_size,)
+        backpointers = []  # 每步的最优前驱
+
+        # 逐步前向
+        viterbi_history = [viterbi.clone()]
+        for t in range(1, seq_len):
+            # 对每个当前标签 j，找最优前驱 i：viterbi[i] + transitions[j][i]
+            # shape: (tagset_size, tagset_size) → 每列是前驱，每行是当前
+            score_mat = viterbi.unsqueeze(0) + transitions  # (tagset_size, tagset_size)
+            best_prev_scores, best_prev_tags = score_mat.max(dim=1)
+            viterbi = best_prev_scores + feats[t]
+            backpointers.append(best_prev_tags.tolist())
+            viterbi_history.append(viterbi.clone())
+
+        # 写入数据库：每个时间步一行
+        label_names = [self.label_map_inv[j] for j in range(tagset_size)]
+        rows = []
+        for t in range(seq_len):
+            scores_dict = {
+                label_names[j]: round(viterbi_history[t][j].item(), 6)
+                for j in range(tagset_size)
+                if not label_names[j].startswith('<')
+            }
+            prev_dict = {}
+            if t > 0:
+                prev_dict = {
+                    label_names[j]: label_names[backpointers[t-1][j]]
+                    for j in range(tagset_size)
+                    if not label_names[j].startswith('<')
+                }
+            rows.append((
+                sentence_id, t, text[t],
+                json.dumps(scores_dict, ensure_ascii=False),
+                json.dumps(prev_dict, ensure_ascii=False),
+                labels[t]
+            ))
+
+        with conn.cursor() as cur:
+            cur.executemany(
+                """INSERT INTO crf_computations
+                   (sentence_id, time_step, `character`,
+                    viterbi_scores, best_previous_tags, predicted_tag)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                rows
+            )
 
     # ----------------------------------------------------------
     # 辅助：提取 LSTM 门均值（前向，只取第一层）
