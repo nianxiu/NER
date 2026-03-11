@@ -202,11 +202,11 @@ def get_crf_loss(sid):
     conn = get_db()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT gold_score,partition_function,negative_log_likelihood,sequence_length,gold_labels,predicted_labels FROM crf_loss WHERE sentence_id=%s",(sid,))
+            cur.execute("SELECT gold_score,partition_function,negative_log_likelihood,sequence_length,predicted_labels FROM crf_loss WHERE sentence_id=%s",(sid,))
             row = cur.fetchone()
             if row:
-                for k in ('gold_labels','predicted_labels'):
-                    if isinstance(row[k],str): row[k]=json.loads(row[k])
+                if isinstance(row.get('predicted_labels'),str):
+                    row['predicted_labels']=json.loads(row['predicted_labels'])
         return jsonify(row or {})
     finally:
         conn.close()
@@ -235,11 +235,10 @@ def get_disambiguation(sid):
             scores = cur.fetchall()
             cur.execute("SELECT * FROM shortest_path WHERE sentence_id=%s ORDER BY word_index",(sid,))
             paths = cur.fetchall()
-            cur.execute("SELECT hq.word,hq.sense_count,hq.all_sememes,hq.senses_detail FROM hownet_queries hq JOIN identified_entities ie ON hq.entity_id=ie.entity_id WHERE ie.sentence_id=%s",(sid,))
+            cur.execute("SELECT hq.word,hq.sense_count,hq.all_sememes FROM hownet_queries hq JOIN identified_entities ie ON hq.entity_id=ie.entity_id WHERE ie.sentence_id=%s",(sid,))
             hownet = cur.fetchall()
             for h in hownet:
-                for k in ('all_sememes','senses_detail'):
-                    if isinstance(h.get(k),str): h[k]=json.loads(h[k])
+                if isinstance(h.get('all_sememes'),str): h['all_sememes']=json.loads(h['all_sememes'])
         return jsonify({'ambiguous':ambiguous,'scores':scores,'shortest_paths':paths,'hownet':hownet})
     finally:
         conn.close()

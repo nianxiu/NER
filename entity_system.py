@@ -251,16 +251,16 @@ class EntityDisambiguationSystem:
                     """INSERT INTO crf_loss
                        (sentence_id, gold_score, partition_function,
                         negative_log_likelihood, sequence_length,
-                        gold_labels, predicted_labels)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                        predicted_labels)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
                     (
                         sentence_id,
                         round(gold_score.mean().item(), 6),
                         round(partition.mean().item(), 6),
                         round(nll, 6),
                         len(text),
-                        json.dumps(labels, ensure_ascii=False),
                         json.dumps(labels, ensure_ascii=False)
+                        # 删掉了最后一个 json.dumps(labels)
                     )
                 )
 
