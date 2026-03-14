@@ -883,36 +883,75 @@ class EntityDisambiguationSystem:
             return words1 if words1 else words2
         return words1 if words1 else words2
 
-    def _shortest_path_with_length(self, words_sememes, similarity_matrix):
-        """最短路径消歧，返回最佳义原序列及整图唯一的最短路径长度"""
+    def _shortest_path_detailed(self, entity_sememes_list, similarity_matrix):
+        """
+        详细的最短路径计算 (针对歧义实体),返回：
+        1. 最佳义原序列
+        2. 最短路径长度 (总权重)
+        3. 路径详情 (包含每条边的权重)
+        """
         G = nx.DiGraph()
         G.add_node('START')
         G.add_node('END')
-        node_map = {}
-        for i, sememes in enumerate(words_sememes):
+        node_map = {}  # 节点名 -> (实体索引，义原)
+        
+        # 为每个实体的每个义原创建节点
+        for i, sememes in enumerate(entity_sememes_list):
             for j, sememe in enumerate(sememes):
-                name = f'w{i}_s{j}'
+                name = f'e{i}_s{j}'  # entity_i, sememe_j
                 G.add_node(name)
                 node_map[name] = (i, sememe)
-        for j in range(len(words_sememes[0])):
-            G.add_edge('START', f'w0_s{j}', weight=0)
-        for i in range(len(words_sememes) - 1):
-            for j in range(len(words_sememes[i])):
-                for k in range(len(words_sememes[i + 1])):
+        
+        # START 连接到第一个实体的所有义原 (权重为 0)
+        for j in range(len(entity_sememes_list[0])):
+            G.add_edge('START', f'e0_s{j}', weight=0)
+        
+        # 相邻实体的义原之间全连接 (权重=1-相似度)
+        for i in range(len(entity_sememes_list) - 1):
+            for j in range(len(entity_sememes_list[i])):
+                for k in range(len(entity_sememes_list[i + 1])):
                     w = 1 - similarity_matrix[i][j][k]
-                    G.add_edge(f'w{i}_s{j}', f'w{i+1}_s{k}', weight=w)
-        last = len(words_sememes) - 1
-        for j in range(len(words_sememes[last])):
-            G.add_edge(f'w{last}_s{j}', 'END', weight=0)
+                    G.add_edge(f'e{i}_s{j}', f'e{i+1}_s{k}', weight=w)
+        
+        # 最后一个实体的所有义原连接到 END(权重为 0)
+        last = len(entity_sememes_list) - 1
+        for j in range(len(entity_sememes_list[last])):
+            G.add_edge(f'e{last}_s{j}', 'END', weight=0)
+        
         try:
-            lengths, _ = nx.single_source_dijkstra(G, 'START', weight='weight')
+            # 计算从 START 到所有节点的最短路径
+            lengths, predecessors = nx.single_source_dijkstra(G, 'START', weight='weight')
             total_len = lengths.get('END', 0)
+            
+            # 回溯找到最短路径
             path = nx.shortest_path(G, 'START', 'END', weight='weight')
             path_nodes = [n for n in path if n not in ('START', 'END')]
+            
+            # 提取最佳义原序列
             best_sememes = [node_map[n][1] for n in path_nodes]
-            return best_sememes, total_len
-        except Exception:
-            return [s[0] for s in words_sememes], None
+            
+            # 计算路径上每条边的权重
+            path_details = []
+            for idx in range(len(path) - 1):
+                from_node = path[idx]
+                to_node = path[idx + 1]
+                if from_node != 'START' and to_node != 'END':
+                    weight = G[from_node][to_node]['weight']
+                    path_details.append({
+                        'from': from_node,
+                        'to': to_node,
+                        'weight': weight
+                    })
+            
+            return best_sememes, total_len, path_details
+        except Exception as e:
+            print(f"最短路径计算失败：{e}")
+            return [s[0] for s in entity_sememes_list], None, []
+
+    def _shortest_path_with_length(self, words_sememes, similarity_matrix):
+        """最短路径消歧，返回最佳义原序列及整图唯一的最短路径长度"""
+        best_sememes, total_len, _ = self._shortest_path_detailed(words_sememes, similarity_matrix)
+        return best_sememes, total_len
 
     def _compute_similarity_matrix(self, sememe_vectors, words):
         sim_matrix = []

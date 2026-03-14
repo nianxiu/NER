@@ -753,80 +753,167 @@ function renderEntities(rows) {
     </div>`).join('');
 }
 
-/* ── 文本分割与最佳分割（含求解过程）── */
+/* ── 文本分割与最佳分割（左右卡片对比布局）── */
 function renderSegmentation(data) {
   const panel = document.getElementById('segmentation-panel');
   if (!data.text_segmentation) { panel.innerHTML = '<div style="color:var(--muted);">暂无分割数据</div>'; return; }
+  
   const byMethod = {};
   (data.text_segmentation || []).forEach(r => {
     const m = r.method || '未知';
     if (!byMethod[m]) byMethod[m] = [];
     byMethod[m].push(r.segment);
   });
-  let html = '';
-  Object.entries(byMethod).forEach(([method, segs]) => {
-    html += `<div style="margin-bottom:16px;"><span style="font-family:var(--mono);font-size:11px;color:var(--muted);">${method}:</span> `;
-    html += segs.map(s => `<span class="sememe-tag" style="margin:2px 4px 2px 0">${s}</span>`).join('');
-    html += '</div>';
-  });
-  if (data.reference && data.reference.length) {
-    html += `<div style="margin-top:12px;"><span style="font-family:var(--mono);font-size:11px;color:var(--muted);">参考词项（两种方法共有的上下文词）:</span> <span style="color:var(--text)">${data.reference.map(r=>r.segment).join('、')}</span></div>`;
-  }
-  if (data.ambiguous && data.ambiguous.length) {
-    html += `<div style="margin-top:8px;"><span style="font-family:var(--mono);font-size:11px;color:var(--accent4);">歧义词项（两种方法结果不同的词）:</span> <span style="color:var(--accent4)">${data.ambiguous.map(a=>a.segment).join('、')}</span></div>`;
-  }
-  if (data.scores && data.scores.length) {
-    html += `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">`;
-    html += `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">歧义词与参考词的语义相关度（BERT 余弦相似度）</div>`;
-    html += `<table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否为最大值</th></tr></thead><tbody>`;
-    data.scores.forEach(s=>{
-      const isMax = s.isMax==='Y' || s.isMax===1;
-      html += `<tr><td style="color:var(--accent4)">${s.amb_segment||'—'}</td><td>${s.ref_segment||'—'}</td><td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td><td>${isMax?'<span style="color:var(--accent3)">✓ 最大值</span>（该歧义词与所有参考词中相似度最高，选其对应分词）':'—'}</td></tr>`;
+  
+  const methods = Object.keys(byMethod);
+  if (methods.length === 0) { panel.innerHTML = '<div style="color:var(--muted);">无分割数据</div>'; return; }
+  
+  // 获取歧义词项列表
+  const ambiguousSet = new Set((data.ambiguous || []).map(a => a.segment));
+  const hasAmbiguous = ambiguousSet.size > 0;
+  
+  let html = '<div class="grid-2">';
+  
+  // 左卡片：方法 1
+  if (methods[0]) {
+    const method1 = methods[0];
+    const segs1 = byMethod[method1];
+    html += `<div class="card">
+      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">${method1}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">`;
+    segs1.forEach(s => {
+      const isAmb = ambiguousSet.has(s);
+      html += `<span class="sememe-tag" style="${isAmb?'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)':''}">${s}${isAmb?' ⚡':''}</span>`;
     });
-    html += `</tbody></table>`;
-    html += `<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:8px;">确定最大值：对每个歧义词，计算其与所有参考词的语义相似度，取最大者对应的参考词所在方法的分割方案</div>`;
-    html += `</div>`;
+    html += `</div></div>`;
   }
-  if (data.best_segmentation && data.best_segmentation.length) {
-    html += `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">`;
-    html += `<span style="font-family:var(--mono);font-size:11px;color:var(--accent3);">最佳分割结果:</span> `;
-    html += data.best_segmentation.map(r => `<span class="sememe-tag" style="border-color:var(--accent3);color:var(--accent3);margin:2px 4px 2px 0">${r.segment}</span>`).join('');
-    html += '</div>';
+  
+  // 右卡片：方法 2
+  if (methods[1]) {
+    const method2 = methods[1];
+    const segs2 = byMethod[method2];
+    html += `<div class="card">
+      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">${method2}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">`;
+    segs2.forEach(s => {
+      const isAmb = ambiguousSet.has(s);
+      html += `<span class="sememe-tag" style="${isAmb?'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)':''}">${s}${isAmb?' ⚡':''}</span>`;
+    });
+    html += `</div></div>`;
   }
-  panel.innerHTML = html || '<div style="color:var(--muted);">无分割数据</div>';
+  
+  html += '</div>';
+  
+  // 歧义词项提示
+  if (!hasAmbiguous) {
+    html += `<div style="margin-top:16px;padding:12px;background:rgba(0,255,157,.05);border:1px solid rgba(0,255,157,.2);border-radius:8px;text-align:center;color:var(--accent3);font-family:var(--mono);font-size:12px;">✓ 无歧义词项（两种分词方法结果一致）</div>`;
+  } else {
+    html += `<div style="margin-top:16px;font-family:var(--mono);font-size:11px;color:var(--accent4);">⚡ 歧义词项（已用黄色高亮标注）：${(data.ambiguous || []).map(a=>a.segment).join('、')}</div>`;
+  }
+  
+  panel.innerHTML = html;
 }
 
-/* ── 语义网络（标准节点-边图，单一路径长度）── */
+/* ── 语义网络（分层全连接图结构，显示边权重）── */
 function renderNetwork(data) {
   const panel = document.getElementById('network-panel');
   if (!data.network_nodes) { panel.innerHTML = '<div style="color:var(--muted);">暂无语义网络数据</div>'; return; }
+  
   const nodes = data.network_nodes || [];
   const edges = data.network_edges || [];
   const paths = data.shortest_paths || [];
   const totalPathLen = data.total_path_length;
-  const byWord = {};
+  
+  // 按 entity_index(word_index) 分组
+  const byEntity = {};
   nodes.forEach(n => {
-    const wi = n.word_index;
-    if (!byWord[wi]) byWord[wi] = [];
-    byWord[wi].push(n);
+    const ei = n.word_index;
+    if (!byEntity[ei]) byEntity[ei] = [];
+    byEntity[ei].push(n);
   });
-  let html = '<div class="path-graph" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">';
-  const sortedWords = Object.keys(byWord).map(Number).sort((a,b)=>a-b);
-  sortedWords.forEach((wi, i) => {
-    const pathNode = paths.find(p => p.word_index === wi);
+  
+  let html = '';
+  
+  // 1. 图结构可视化（简化版，仅显示节点层）
+  html += '<div class="card" style="margin-bottom:20px;">';
+  html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">语义网络结构 (分层全连接)</div>';
+  html += '<div class="path-graph" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">';
+  
+  const sortedEntities = Object.keys(byEntity).map(Number).sort((a,b)=>a-b);
+  sortedEntities.forEach((ei, i) => {
+    const pathNode = paths.find(p => p.word_index === ei);
     const bestIdx = pathNode ? pathNode.node_index : 0;
-    (byWord[wi] || []).forEach((n, j) => {
+    
+    html += '<div style="display:flex;flex-direction:column;gap:4px;">';
+    (byEntity[ei] || []).forEach((n, j) => {
       const isBest = j === bestIdx;
       const label = n.node_value || '—';
-      html += `<div class="path-node ${isBest?'best':''}" style="margin:4px 0" title="${label}">${label}</div>`;
+      html += `<div class="path-node ${isBest?'best':''}" style="${i===0||i===sortedEntities.length-1?'min-width:100px':'min-width:70px'}" title="${label}">${label}</div>`;
     });
-    if (i < sortedWords.length - 1) html += '<span class="path-arrow" style="color:var(--border)">→</span>';
+    html += '</div>';
+    
+    if (i < sortedEntities.length - 1) {
+      html += '<span class="path-arrow" style="color:var(--border);font-size:20px;">→</span>';
+    }
   });
+  
   html += '</div>';
-  html += `<div style="margin-top:12px;font-family:var(--mono);font-size:11px;color:var(--muted);">`;
-  html += `共 ${nodes.length} 节点，${edges.length} 条边；`;
-  html += totalPathLen != null ? `整图最短路径长度 = <span style="color:var(--accent3)">${Number(totalPathLen).toFixed(4)}</span>` : '';
-  html += `；绿色为 Dijkstra 所选义项</div>`;
+  html += '<div style="margin-top:12px;font-family:var(--mono);font-size:11px;color:var(--muted);">';
+  html += `共 ${nodes.length} 个义原节点，${edges.length} 条有向边；`;
+  if (totalPathLen != null) {
+    html += `最短路径总长度 = <span style="color:var(--accent3)">${Number(totalPathLen).toFixed(6)}</span>`;
+  }
+  html += '；绿色边框为最短路径选定义原</div>';
+  html += '</div>';
+  
+  // 2. 边权重详情表
+  if (edges.length > 0) {
+    html += '<div class="card" style="margin-bottom:20px;">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">边权重详情 (权重=1-余弦相似度)</div>';
+    html += '<table class="gate-table"><thead>';
+    html += '<tr><th>起点节点</th><th>终点节点</th><th>权重值</th></tr>';
+    html += '</thead><tbody>';
+    
+    edges.slice(0, 50).forEach(e => {  // 限制显示前 50 条边
+      const fromNode = nodes.find(n => n.node_id === e.from_node_id);
+      const toNode = nodes.find(n => n.node_id === e.to_node_id);
+      const fromLabel = fromNode ? fromNode.node_value : '?';
+      const toLabel = toNode ? toNode.node_value : '?';
+      html += '<tr>';
+      html += `<td style="color:var(--text)">${fromLabel || '?'}</td>`;
+      html += `<td style="color:var(--text)">${toLabel || '?'}</td>`;
+      html += `<td style="color:var(--accent3)">${(e.weight_value||0).toFixed(6)}</td>`;
+      html += '</tr>';
+    });
+    
+    html += '</tbody></table>';
+    if (edges.length > 50) {
+      html += `<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:8px;">仅显示前 50 条边，共 ${edges.length} 条</div>`;
+    }
+    html += '</div>';
+  }
+  
+  // 3. 最短路径详情
+  if (paths.length > 0 && totalPathLen != null) {
+    html += '<div class="card">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">最短路径结果</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:16px;">';
+    
+    paths.forEach((p, idx) => {
+      html += '<div class="path-node best" style="min-width:120px;">';
+      html += `<div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">${idx+1}. ${p.segment}</div>`;
+      html += `<div style="color:var(--accent3);font-size:11px;">义项 #${(p.node_index||0)+1}</div>`;
+      html += '</div>';
+    });
+    
+    html += '</div>';
+    html += `<div style="padding:12px;background:rgba(0,212,255,.05);border:1px solid rgba(0,212,255,.2);border-radius:8px;">`;
+    html += `<div style="font-family:var(--mono);font-size:12px;color:var(--text);">最短路径总长度：<span style="font-size:18px;font-weight:700;color:var(--accent3)">${Number(totalPathLen).toFixed(6)}</span></div>`;
+    html += `<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:6px;">该值为路径上所有边权重之和，值越小说明语义连贯性越好</div>`;
+    html += '</div>';
+    html += '</div>';
+  }
+  
   panel.innerHTML = html;
 }
 
@@ -838,18 +925,22 @@ function renderDisambiguation(data) {
     const panel = document.getElementById('hownet-panel');
     panel.innerHTML = data.hownet.map(h => {
       const sememes = h.all_sememes || [];
-      return `<div class="sememe-block">
-        <div class="sememe-word">${h.word}
-          <span style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:12px;">${h.sense_count} 个义项</span>
-        </div>
-        <div class="sememe-list">
-          ${sememes.map((s,i) => `
-          <div class="sememe-item">
-            <div class="sememe-idx">${i+1}</div>
-            <div class="sememe-tags">${s.map(t=>`<span class="sememe-tag">${t}</span>`).join('')}</div>
-          </div>`).join('')}
-        </div>
-      </div>`;
+      let itemHtml = '<div class="sememe-block">';
+      itemHtml += `<div class="sememe-word">${h.word}`;
+      itemHtml += `<span style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-left:12px;">${h.sense_count} 个义项</span>`;
+      itemHtml += '</div>';
+      itemHtml += '<div class="sememe-list">';
+      (sememes || []).forEach((s, i) => {
+        itemHtml += '<div class="sememe-item">';
+        itemHtml += `<div class="sememe-idx">${i+1}</div>`;
+        itemHtml += '<div class="sememe-tags">';
+        (s || []).forEach(t => {
+          itemHtml += `<span class="sememe-tag">${t}</span>`;
+        });
+        itemHtml += '</div></div>';
+      });
+      itemHtml += '</div></div>';
+      return itemHtml;
     }).join('');
   }
 
@@ -857,29 +948,37 @@ function renderDisambiguation(data) {
   if (data.shortest_paths && data.shortest_paths.length) {
     document.getElementById('section-disam').style.display = 'block';
     const panel = document.getElementById('disam-panel');
-    let html = `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:16px;">
-      Dijkstra 最短路径算法选择每个词的最优义项（权重 = 1 - 语义相似度）</div>
-      <div style="display:flex;flex-wrap:wrap;gap:12px;">`;
-    data.shortest_paths.forEach(p => {
-      html += `<div class="path-node best">
-        <div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px">${p.segment}</div>
-        <div style="color:var(--accent3)">义项 #${(p.node_index||0)+1}</div>
-        ${p.shortest_path_length!==null?`<div style="color:var(--muted);font-size:10px">路径长 ${(p.shortest_path_length||0).toFixed(3)}</div>`:''}
-      </div>`;
+    let html = '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:16px;">';
+    html += 'Dijkstra 最短路径算法选择每个词的最优义项（权重 = 1 - 语义相似度）</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:12px;">';
+    
+    (data.shortest_paths || []).forEach(p => {
+      html += '<div class="path-node best">';
+      html += `<div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">${p.segment}</div>`;
+      html += `<div style="color:var(--accent3)">义项 #${(p.node_index||0)+1}</div>`;
+      if (p.shortest_path_length !== null) {
+        html += `<div style="color:var(--muted);font-size:10px">路径长 ${(p.shortest_path_length||0).toFixed(3)}</div>`;
+      }
+      html += '</div>';
     });
+    
     html += '</div>';
 
     // 评分表
     if (data.scores && data.scores.length) {
-      html += `<div style="margin-top:20px;font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">语义相似度得分</div>
-        <table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否最大</th></tr></thead><tbody>
-        ${data.scores.map(s=>`<tr>
-          <td style="color:var(--accent)">${s.amb_segment||'—'}</td>
-          <td>${s.ref_segment||'—'}</td>
-          <td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td>
-          <td>${s.isMax==='Y'?'<span style="color:var(--accent3)">✓ 最大</span>':'—'}</td>
-        </tr>`).join('')}
-        </tbody></table>`;
+      html += '<div style="margin-top:20px;font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">语义相似度得分</div>';
+      html += '<table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否最大</th></tr></thead><tbody>';
+      
+      (data.scores || []).forEach(s => {
+        html += '<tr>';
+        html += `<td style="color:var(--accent)">${s.amb_segment||'—'}</td>`;
+        html += `<td>${s.ref_segment||'—'}</td>`;
+        html += `<td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td>`;
+        html += `<td>${s.isMax==='Y'?'<span style="color:var(--accent3)">✓ 最大</span>':'—'}</td>`;
+        html += '</tr>';
+      });
+      
+      html += '</tbody></table>';
     }
     panel.innerHTML = html;
   }
