@@ -327,10 +327,10 @@ DROP TABLE IF EXISTS `input_vector`;
 CREATE TABLE `input_vector` (
   `input_vec_id` int NOT NULL AUTO_INCREMENT COMMENT '输入向量ID',
   `token_id` int DEFAULT NULL COMMENT '关联的网络节点ID（词义节点）',
-  `token_embedding` blob COMMENT 'Token嵌入向量（二进制）',
-  `position_embedding` blob COMMENT 'Position嵌入向量（二进制）',
-  `segment_embedding` blob COMMENT 'Segment嵌入向量（二进制）',
-  `embedding_vector` blob COMMENT 'BERT最终输入向量（三者相加）',
+  `token_embedding` json COMMENT 'Token嵌入向量（JSON数组）',
+  `position_embedding` json COMMENT 'Position嵌入向量（JSON数组）',
+  `segment_embedding` json COMMENT 'Segment嵌入向量（JSON数组）',
+  `embedding_vector` json COMMENT 'BERT最终输入向量（三者相加，JSON数组）',
   `embed_dim` int DEFAULT NULL COMMENT '嵌入维度（768）',
   PRIMARY KEY (`input_vec_id`) USING BTREE,
   KEY `fk_input_vec_nodes` (`token_id`),
@@ -348,30 +348,6 @@ LOCK TABLES `input_vector` WRITE;
 UNLOCK TABLES;
 
 --
--- Table structure for table `meanings`
---
-
-DROP TABLE IF EXISTS `meanings`;
-/*!40101 SET @saved_cs_client     = @@character_set_client */;
-/*!50503 SET character_set_client = utf8mb4 */;
-CREATE TABLE `meanings` (
-  `mean_id` int NOT NULL COMMENT '义原记录ID',
-  `segment_id` int DEFAULT NULL COMMENT '关联分词ID',
-  `sememe` json DEFAULT NULL COMMENT '义原列表（JSON数组）',
-  PRIMARY KEY (`mean_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='义原信息表：存储词项的HowNet义原集合';
-/*!40101 SET character_set_client = @saved_cs_client */;
-
---
--- Dumping data for table `meanings`
---
-
-LOCK TABLES `meanings` WRITE;
-/*!40000 ALTER TABLE `meanings` DISABLE KEYS */;
-/*!40000 ALTER TABLE `meanings` ENABLE KEYS */;
-UNLOCK TABLES;
-
---
 -- Table structure for table `multihead_attention_outputs`
 --
 
@@ -383,7 +359,7 @@ CREATE TABLE `multihead_attention_outputs` (
   `token_id` int DEFAULT NULL COMMENT '关联网络节点ID',
   `layer_index` int DEFAULT NULL COMMENT 'Transformer层索引',
   `vector_dim` int DEFAULT NULL COMMENT '拼接后向量维度（768）',
-  `embedding_vector` blob COMMENT '多头拼接后的最终输出向量',
+  `embedding_vector` json COMMENT '多头拼接后的最终输出向量（JSON数组）',
   `total_heads` int DEFAULT NULL COMMENT '总头数（12）',
   PRIMARY KEY (`multi_output_id`) USING BTREE,
   KEY `fk_multi_att_nodes` (`token_id`),
@@ -469,7 +445,7 @@ CREATE TABLE `output_vector` (
   `output_vec_id` int NOT NULL AUTO_INCREMENT COMMENT '输出向量ID',
   `token_id` int DEFAULT NULL COMMENT '关联网络节点ID',
   `embedding_dim` int DEFAULT NULL COMMENT '输出向量维度（768）',
-  `embedding_vector` blob COMMENT 'BERT最终输出向量（[CLS]用于语义相似度计算）',
+  `embedding_vector` json COMMENT 'BERT最终输出向量（[CLS]用于语义相似度计算，JSON数组）',
   PRIMARY KEY (`output_vec_id`) USING BTREE,
   KEY `fk_output_vec_nodes` (`token_id`),
   CONSTRAINT `fk_output_vec_nodes` FOREIGN KEY (`token_id`) REFERENCES `network_nodes` (`node_id`)
@@ -614,11 +590,11 @@ CREATE TABLE `singlehead_attention_outputs` (
   `layer_index` int DEFAULT NULL COMMENT 'Transformer层索引',
   `head_index` int DEFAULT NULL COMMENT '注意力头索引',
   `vector_dim` int DEFAULT NULL COMMENT '向量维度（64）',
-  `query_vector` blob COMMENT 'Query向量 Q',
-  `key_vector` blob COMMENT 'Key向量 K',
+  `query_vector` json COMMENT 'Query向量 Q（JSON数组）',
+  `key_vector` json COMMENT 'Key向量 K（JSON数组）',
   `att_score` double DEFAULT NULL COMMENT '注意力分数（QK^T/√d_k 的softmax结果）',
-  `value_vector` blob COMMENT 'Value向量 V',
-  `embedding_vector` blob COMMENT '单头注意力输出（Attention(Q,K,V)）',
+  `value_vector` json COMMENT 'Value向量 V（JSON数组）',
+  `embedding_vector` json COMMENT '单头注意力输出（Attention(Q,K,V)，JSON数组）',
   PRIMARY KEY (`single_output_id`) USING BTREE,
   KEY `fk_single_att_nodes` (`token_id`),
   CONSTRAINT `fk_single_att_nodes` FOREIGN KEY (`token_id`) REFERENCES `network_nodes` (`node_id`)

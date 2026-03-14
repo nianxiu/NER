@@ -3,6 +3,7 @@ pymysql>=1.1.0
 torch>=2.0.0
 transformers>=4.35.0
 jieba>=0.42.1
+hanlp>=2.1.0
 OpenHowNet>=2.0.0
 networkx>=3.0
 numpy>=1.24.0

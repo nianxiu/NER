@@ -377,6 +377,20 @@
     </div>
   </div>
 
+  <!-- 5a 文本分割与最佳分割 -->
+  <div class="section s5a" id="section-segmentation">
+    <div class="section-header">
+      <span class="section-num">05a</span>
+      <div>
+        <div class="section-title">文本分割与最佳分割</div>
+        <div class="section-sub">TWO METHODS · AMBIGUOUS · REFERENCE · BEST SEGMENTATION</div>
+      </div>
+    </div>
+    <div class="card">
+      <div id="segmentation-panel"></div>
+    </div>
+  </div>
+
   <!-- ⑤ HowNet 义原分析 -->
   <div class="section s5" id="section-hownet" style="display:none">
     <div class="section-header">
@@ -388,6 +402,20 @@
     </div>
     <div class="card">
       <div id="hownet-panel"></div>
+    </div>
+  </div>
+
+  <!-- 5b 语义网络图 -->
+  <div class="section s5b" id="section-network">
+    <div class="section-header">
+      <span class="section-num">05b</span>
+      <div>
+        <div class="section-title">语义网络与最短路径</div>
+        <div class="section-sub">NETWORK NODES · EDGES · SHORTEST PATH</div>
+      </div>
+    </div>
+    <div class="card">
+      <div id="network-panel"></div>
     </div>
   </div>
 
@@ -436,6 +464,8 @@ async function loadAll() {
     renderEntities(entRes);
     renderViterbi(vitRes);
     renderDisambiguation(disambRes);
+    renderSegmentation(disambRes);
+    renderNetwork(disambRes);
 
     document.getElementById('loading-overlay').style.display = 'none';
     document.getElementById('page-content').style.display = 'block';
@@ -721,6 +751,83 @@ function renderEntities(rows) {
       <div class="entity-meta">位置 [${e.start_position}, ${e.end_position}]</div>
       ${e.is_ambiguous ? '<div class="entity-ambiguous">⚡ 歧义实体</div>' : ''}
     </div>`).join('');
+}
+
+/* ── 文本分割与最佳分割（含求解过程）── */
+function renderSegmentation(data) {
+  const panel = document.getElementById('segmentation-panel');
+  if (!data.text_segmentation) { panel.innerHTML = '<div style="color:var(--muted);">暂无分割数据</div>'; return; }
+  const byMethod = {};
+  (data.text_segmentation || []).forEach(r => {
+    const m = r.method || '未知';
+    if (!byMethod[m]) byMethod[m] = [];
+    byMethod[m].push(r.segment);
+  });
+  let html = '';
+  Object.entries(byMethod).forEach(([method, segs]) => {
+    html += `<div style="margin-bottom:16px;"><span style="font-family:var(--mono);font-size:11px;color:var(--muted);">${method}:</span> `;
+    html += segs.map(s => `<span class="sememe-tag" style="margin:2px 4px 2px 0">${s}</span>`).join('');
+    html += '</div>';
+  });
+  if (data.reference && data.reference.length) {
+    html += `<div style="margin-top:12px;"><span style="font-family:var(--mono);font-size:11px;color:var(--muted);">参考词项（两种方法共有的上下文词）:</span> <span style="color:var(--text)">${data.reference.map(r=>r.segment).join('、')}</span></div>`;
+  }
+  if (data.ambiguous && data.ambiguous.length) {
+    html += `<div style="margin-top:8px;"><span style="font-family:var(--mono);font-size:11px;color:var(--accent4);">歧义词项（两种方法结果不同的词）:</span> <span style="color:var(--accent4)">${data.ambiguous.map(a=>a.segment).join('、')}</span></div>`;
+  }
+  if (data.scores && data.scores.length) {
+    html += `<div style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border);">`;
+    html += `<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">歧义词与参考词的语义相关度（BERT 余弦相似度）</div>`;
+    html += `<table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否为最大值</th></tr></thead><tbody>`;
+    data.scores.forEach(s=>{
+      const isMax = s.isMax==='Y' || s.isMax===1;
+      html += `<tr><td style="color:var(--accent4)">${s.amb_segment||'—'}</td><td>${s.ref_segment||'—'}</td><td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td><td>${isMax?'<span style="color:var(--accent3)">✓ 最大值</span>（该歧义词与所有参考词中相似度最高，选其对应分词）':'—'}</td></tr>`;
+    });
+    html += `</tbody></table>`;
+    html += `<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:8px;">确定最大值：对每个歧义词，计算其与所有参考词的语义相似度，取最大者对应的参考词所在方法的分割方案</div>`;
+    html += `</div>`;
+  }
+  if (data.best_segmentation && data.best_segmentation.length) {
+    html += `<div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">`;
+    html += `<span style="font-family:var(--mono);font-size:11px;color:var(--accent3);">最佳分割结果:</span> `;
+    html += data.best_segmentation.map(r => `<span class="sememe-tag" style="border-color:var(--accent3);color:var(--accent3);margin:2px 4px 2px 0">${r.segment}</span>`).join('');
+    html += '</div>';
+  }
+  panel.innerHTML = html || '<div style="color:var(--muted);">无分割数据</div>';
+}
+
+/* ── 语义网络（标准节点-边图，单一路径长度）── */
+function renderNetwork(data) {
+  const panel = document.getElementById('network-panel');
+  if (!data.network_nodes) { panel.innerHTML = '<div style="color:var(--muted);">暂无语义网络数据</div>'; return; }
+  const nodes = data.network_nodes || [];
+  const edges = data.network_edges || [];
+  const paths = data.shortest_paths || [];
+  const totalPathLen = data.total_path_length;
+  const byWord = {};
+  nodes.forEach(n => {
+    const wi = n.word_index;
+    if (!byWord[wi]) byWord[wi] = [];
+    byWord[wi].push(n);
+  });
+  let html = '<div class="path-graph" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">';
+  const sortedWords = Object.keys(byWord).map(Number).sort((a,b)=>a-b);
+  sortedWords.forEach((wi, i) => {
+    const pathNode = paths.find(p => p.word_index === wi);
+    const bestIdx = pathNode ? pathNode.node_index : 0;
+    (byWord[wi] || []).forEach((n, j) => {
+      const isBest = j === bestIdx;
+      const label = n.node_value || '—';
+      html += `<div class="path-node ${isBest?'best':''}" style="margin:4px 0" title="${label}">${label}</div>`;
+    });
+    if (i < sortedWords.length - 1) html += '<span class="path-arrow" style="color:var(--border)">→</span>';
+  });
+  html += '</div>';
+  html += `<div style="margin-top:12px;font-family:var(--mono);font-size:11px;color:var(--muted);">`;
+  html += `共 ${nodes.length} 节点，${edges.length} 条边；`;
+  html += totalPathLen != null ? `整图最短路径长度 = <span style="color:var(--accent3)">${Number(totalPathLen).toFixed(4)}</span>` : '';
+  html += `；绿色为 Dijkstra 所选义项</div>`;
+  panel.innerHTML = html;
 }
 
 /* ── 消歧结果 ── */

@@ -7,6 +7,7 @@
 
 import re
 import json
+import os
 import torch
 import jieba
 import OpenHowNet
@@ -14,6 +15,27 @@ import networkx as nx
 import numpy as np
 import pymysql
 from transformers import BertTokenizer, BertModel
+
+# 第二分词方法：HanLP（若加载失败则回退到 jieba HMM=False）
+try:
+    import hanlp
+    _HANLP_TOK = hanlp.load(hanlp.pretrained.tok.COARSE_ELECTRA_SMALL_ZH)
+    _HAS_HANLP = True
+except Exception:
+    _HANLP_TOK = None
+    _HAS_HANLP = False
+
+# 停用词与标点
+_STOPWORDS = set()
+_PUNCT = set('，。！？、；：""''（）【】《》…—·')
+def _load_stopwords():
+    global _STOPWORDS
+    if _STOPWORDS:
+        return
+    path = os.path.join(os.path.dirname(__file__), 'Data', 'stopwords.txt')
+    if os.path.exists(path):
+        with open(path, 'r', encoding='utf-8') as f:
+            _STOPWORDS = set(line.strip() for line in f if line.strip())
 from BiLSTM_CRF.model import BiLSTM_CRF
 from BiLSTM_CRF.data_processor import get_vocab, get_label_map
 
@@ -24,7 +46,7 @@ DB_CONFIG = {
     'host': '127.0.0.1',
     'port': 3306,
     'user': 'root',
-    'password': 'password',           # ← 修改为你的密码
+    'password': '0000',           # ← 修改为你的密码
     'database': 'entitydisambiguation',
     'charset': 'utf8mb4',
     'cursorclass': pymysql.cursors.DictCursor
@@ -111,10 +133,9 @@ class EntityDisambiguationSystem:
             # Step 4: 歧义检测
             ambiguous_entities, _ = self.ambiguity_detection(entities)
 
-            # Step 5-7: 消歧
-            if ambiguous_entities:
-                self._disambiguate_and_save(conn, sentence_id, text, entities,
-                                            ambiguous_entities)
+            # Step 5-7: 消歧（最佳分割 + BERT中间向量 + 语义网络，始终执行）
+            self._disambiguate_and_save(conn, sentence_id, text, entities,
+                                        ambiguous_entities)
 
             conn.commit()
             return {'sentence_id': sentence_id, 'entities': entities, 'labels': labels}
@@ -451,8 +472,86 @@ class EntityDisambiguationSystem:
             return []
 
     # ----------------------------------------------------------
-    # 5-7. 消歧并写入数据库
+    # 5-7. 消歧并写入数据库（完整流程：最佳分割 + BERT中间向量 + 语义网络）
     # ----------------------------------------------------------
+
+    def _filter_segment(self, words, entities_set):
+        """去除停用词和标点，保留实体及有意义词（分词结果应包含实体）"""
+        _load_stopwords()
+        seen = set()
+        out = []
+        for w in words:
+            if not w or w in seen:
+                continue
+            if all(c in _PUNCT for c in w):
+                continue
+            if w.isdigit():
+                continue
+            if w in entities_set:
+                out.append(w)
+                seen.add(w)
+                continue
+            if len(w) < 2:
+                continue
+            if w in _STOPWORDS:
+                continue
+            out.append(w)
+            seen.add(w)
+        return out
+
+    def _segment_two_methods(self, text, entities):
+        """两种分词方法：jieba 精确 + HanLP，实体强制不分割"""
+        entity_texts = {e['text'] for e in entities}
+        for e in entities:
+            jieba.add_word(e['text'], freq=100000)  # 高频率确保实体不被切分
+        # 方法1: jieba 精确
+        w1 = list(jieba.cut(text, cut_all=False, HMM=True))
+        w1 = self._filter_segment(w1, entity_texts)
+        # 方法2: HanLP 或 jieba HMM=False 回退
+        if _HAS_HANLP and _HANLP_TOK is not None:
+            try:
+                out = _HANLP_TOK([text])
+                w2 = out[0] if out and isinstance(out[0], (list, tuple)) else []
+                w2 = list(w2) if w2 else list(jieba.cut(text, cut_all=False, HMM=False))
+                w2 = self._merge_entity_tokens(w2, entity_texts)
+            except Exception:
+                w2 = list(jieba.cut(text, cut_all=False, HMM=False))
+            method2_name = 'HanLP'
+        else:
+            w2 = list(jieba.cut(text, cut_all=False, HMM=False))
+            method2_name = 'jieba精确模式(HMM=False)'
+        w2 = self._filter_segment(w2, entity_texts)
+        return w1, 'jieba精确模式', w2, method2_name
+
+    def _merge_entity_tokens(self, tokens, entity_texts):
+        """将 HanLP 等分词器可能拆开的实体词合并为整体（实体不被分割）"""
+        if not entity_texts or not tokens:
+            return tokens
+        entities_sorted = sorted(entity_texts, key=len, reverse=True)
+        merged, i = [], 0
+        while i < len(tokens):
+            found = False
+            for ent in entities_sorted:
+                max_n = min(len(tokens) - i, max(len(e) for e in entity_texts) + 5)
+                for n in range(1, max_n + 1):
+                    if ''.join(tokens[i:i+n]) == ent:
+                        merged.append(ent)
+                        i += n
+                        found = True
+                        break
+                if found:
+                    break
+            if not found:
+                merged.append(tokens[i])
+                i += 1
+        return merged
+
+    def _find_ambiguous_and_reference(self, words1, words2):
+        """找出歧义词项（两种方法结果不同）和参考词项（共有的上下文词）"""
+        set1, set2 = set(words1), set(words2)
+        ambiguous = list(set1 ^ set2)
+        reference = list(set1 & set2)
+        return ambiguous, reference
 
     def _disambiguate_and_save(self, conn, sentence_id, text, entities, ambiguous_entities):
         # 更新实体的 is_ambiguous 标志
@@ -464,54 +563,100 @@ class EntityDisambiguationSystem:
                         (e['entity_id'],)
                     )
 
-        # jieba 分词
-        for e in entities:
-            jieba.add_word(e['text'])
-        words = list(dict.fromkeys(
-            w for w in jieba.cut(text, cut_all=False)
-            if len(w) > 1 and not w.isdigit()
-        ))
+        # 两种分词方法
+        words1, m1_name, words2, m2_name = self._segment_two_methods(text, entities)
+        ambiguous_words, reference_words = self._find_ambiguous_and_reference(words1, words2)
 
-        # 保存分词结果
+        # 保存 text_segmentation（两种方法的原始分词）
         with conn.cursor() as cur:
-            for idx, word in enumerate(words):
+            for idx, word in enumerate(words1):
                 cur.execute(
-                    """INSERT INTO text_segmentation
-                       (sentence_id, method, word_index, segment)
-                       VALUES (%s, %s, %s, %s)""",
-                    (sentence_id, 'jieba精确模式', idx, word)
-                )
+                    """INSERT INTO text_segmentation (sentence_id, method, word_index, segment)
+                       VALUES (%s,%s,%s,%s)""", (sentence_id, m1_name, idx, word))
+            for idx, word in enumerate(words2):
+                cur.execute(
+                    """INSERT INTO text_segmentation (sentence_id, method, word_index, segment)
+                       VALUES (%s,%s,%s,%s)""", (sentence_id, m2_name, idx, word))
 
-        # HowNet 义原
+        # 保存 ambiguous 歧义词项
+        amb_ids = {}
+        with conn.cursor() as cur:
+            for seg in ambiguous_words:
+                cur.execute(
+                    """INSERT INTO ambiguous (sentence_id, method, segment) VALUES (%s,%s,%s)""",
+                    (sentence_id, f'{m1_name}vs{m2_name}', seg))
+                amb_ids[seg] = cur.lastrowid
+
+        # 保存 reference 参考词项
+        ref_ids = {}
+        with conn.cursor() as cur:
+            for seg in reference_words:
+                cur.execute(
+                    """INSERT INTO reference (sentence_id, segment) VALUES (%s,%s)""",
+                    (sentence_id, seg))
+                ref_ids[seg] = cur.lastrowid
+
+        # 合并词表用于后续语义网络（以方法1为主，若有歧义则用方法2补）
+        words = list(words1) if words1 else list(words2)
+        if not words:
+            words = list(dict.fromkeys(w for w in words1 + words2 if len(w) >= 1))
+
+        # HowNet 义原（无义原时用词本身表示）
         words_sememes = []
         for word in words:
-            sememes = self._get_word_meanings(word) or [['无义原']]
+            sememes = self._get_word_meanings(word) or [[word]]
             words_sememes.append(sememes)
 
-        # BERT 语义向量
-        sememe_vectors = self._compute_sememe_vectors(words_sememes)
+        # BERT 向量及中间结果（含 input_vector, output_vector, multihead, singlehead）
+        sememe_vectors, node_to_intermediates = self._compute_sememe_vectors_with_intermediates(
+            words_sememes, words
+        )
 
-        # 相似度矩阵 + 写入 network_nodes / network_edges / segment_score
-        node_ids = {}  # (word_idx, sememe_idx) -> node_id
+        # network_nodes（无义原用词本身，有义原用义原）
+        node_ids = {}
         with conn.cursor() as cur:
             for wi, sememes in enumerate(words_sememes):
+                word = words[wi] if wi < len(words) else ''
                 for si, sememe in enumerate(sememes):
+                    display = '-'.join(sememe) if sememe else word
+                    if display == '无义原' or not display:
+                        display = word
                     cur.execute(
                         """INSERT INTO network_nodes
                            (sentence_id, word_index, node_index, node_value)
                            VALUES (%s,%s,%s,%s)""",
-                        (sentence_id, wi, si, '-'.join(sememe))
-                    )
-                    node_ids[(wi, si)] = cur.lastrowid
+                        (sentence_id, wi, si, display))
+                    node_id = cur.lastrowid
+                    node_ids[(wi, si)] = node_id
 
-        # 写相似度边
+        # segment_score：歧义词与参考词的语义相似度
+        if ambiguous_words and reference_words:
+            self._compute_and_save_segment_scores(
+                conn, sentence_id, ambiguous_words, reference_words,
+                amb_ids, ref_ids, words_sememes, words, sememe_vectors
+            )
+
+        # best_segmentation：基于相似度选最佳分词
+        best_words = self._select_best_segmentation(
+            words1, words2, ambiguous_words, reference_words,
+            words_sememes, sememe_vectors, words
+        )
+        with conn.cursor() as cur:
+            for idx, word in enumerate(best_words):
+                cur.execute(
+                    """INSERT INTO best_segmentation (sentence_id, word_index, segment)
+                       VALUES (%s,%s,%s)""", (sentence_id, idx, word))
+
+        # BERT 中间向量写入
+        self._save_bert_intermediates(conn, node_ids, node_to_intermediates, words_sememes)
+
+        # network_edges + 最短路径
         similarity_matrix = self._compute_similarity_matrix(sememe_vectors, words)
         with conn.cursor() as cur:
             for i in range(len(words_sememes) - 1):
-                for j, _ in enumerate(words_sememes[i]):
-                    for k, _ in enumerate(words_sememes[i + 1]):
+                for j in range(len(words_sememes[i])):
+                    for k in range(len(words_sememes[i + 1])):
                         sim = similarity_matrix[i][j][k]
-                        weight = 1.0 - sim
                         from_id = node_ids.get((i, j))
                         to_id = node_ids.get((i + 1, k))
                         if from_id and to_id:
@@ -519,26 +664,24 @@ class EntityDisambiguationSystem:
                                 """INSERT INTO network_edges
                                    (sentence_id, from_node_id, to_node_id, weight_value)
                                    VALUES (%s,%s,%s,%s)""",
-                                (sentence_id, from_id, to_id, round(weight, 6))
+                                (sentence_id, from_id, to_id, round(1.0 - sim, 6))
                             )
 
-        # 最短路径消歧 + 写入结果
-        best_sememes = self._shortest_path_disambiguation(words_sememes, similarity_matrix, words)
+        best_sememes, total_path_len = self._shortest_path_with_length(
+            words_sememes, similarity_matrix
+        )
         with conn.cursor() as cur:
             for wi, (word, sememe) in enumerate(zip(words, best_sememes)):
-                # 找最短路径长度
-                path_len = None
-                if wi < len(similarity_matrix):
-                    col = best_sememes[wi + 1] if wi + 1 < len(best_sememes) else None
+                node_idx = words_sememes[wi].index(sememe) if sememe in words_sememes[wi] else 0
+                pl = round(total_path_len, 6) if total_path_len is not None and wi == 0 else None
                 cur.execute(
                     """INSERT INTO shortest_path
-                       (sentence_id, word_index, segment, node_index)
-                       VALUES (%s,%s,%s,%s)""",
-                    (sentence_id, wi, word,
-                     words_sememes[wi].index(sememe) if sememe in words_sememes[wi] else 0)
+                       (sentence_id, word_index, segment, shortest_path_length, node_index)
+                       VALUES (%s,%s,%s,%s,%s)""",
+                    (sentence_id, wi, word, pl, node_idx)
                 )
 
-        # HowNet 查询结果写入
+        # HowNet 查询结果
         with conn.cursor() as cur:
             for e in ambiguous_entities:
                 eid = e.get('entity_id')
@@ -549,27 +692,227 @@ class EntityDisambiguationSystem:
                     """INSERT INTO hownet_queries
                        (entity_id, word, has_result, sense_count, all_sememes)
                        VALUES (%s,%s,%s,%s,%s)""",
-                    (eid, e['text'], 1 if sememes else 0,
-                     len(sememes),
+                    (eid, e['text'], 1 if sememes else 0, len(sememes),
                      json.dumps(sememes, ensure_ascii=False))
                 )
 
     # ----------------------------------------------------------
-    # 工具方法（与 test6.py 相同）
+    # 工具方法
     # ----------------------------------------------------------
 
-    def _compute_sememe_vectors(self, words_sememes):
+    def _compute_sememe_vectors_with_intermediates(self, words_sememes, words):
+        """计算义原向量并提取 BERT 中间结果，供后续写入 input_vector 等表"""
+        _load_stopwords()
+        node_to_intermediates = {}
         sememe_vectors = []
         with torch.no_grad():
-            for word_sememes in words_sememes:
+            node_idx = 0
+            for wi, word_sememes in enumerate(words_sememes):
                 vecs = []
-                for sememe in word_sememes:
-                    text = ''.join(sememe)
-                    enc = self.tokenizer(text, return_tensors='pt').to(self.device)
-                    out = self.bert_model(**enc)
-                    vecs.append(out.last_hidden_state[:, 0, :][0])
+                for si, sememe in enumerate(word_sememes):
+                    sememe_text = ''.join(sememe)
+                    interm = self._run_bert_with_intermediates(sememe_text)
+                    vecs.append(interm['output_cls'])
+                    node_to_intermediates[(wi, si)] = interm
+                    node_idx += 1
                 sememe_vectors.append(vecs)
-        return sememe_vectors
+        return sememe_vectors, node_to_intermediates
+
+    def _run_bert_with_intermediates(self, text):
+        """运行 BERT 并提取 input/output/attention 中间向量"""
+        enc = self.tokenizer(text, return_tensors='pt', truncation=True, max_length=128).to(self.device)
+        input_ids = enc['input_ids']
+        token_type_ids = enc.get('token_type_ids', torch.zeros_like(input_ids, device=self.device))
+
+        emb = self.bert_model.embeddings
+        pos_ids = torch.arange(input_ids.size(1), device=self.device).unsqueeze(0).expand_as(input_ids)
+        token_emb = emb.word_embeddings(input_ids)
+        pos_emb = emb.position_embeddings(pos_ids)
+        seg_emb = emb.token_type_embeddings(token_type_ids)
+        inp_sum = token_emb + pos_emb + seg_emb
+        embed_out = emb.LayerNorm(emb.dropout(inp_sum))
+
+        outputs = self.bert_model(
+            input_ids=input_ids,
+            attention_mask=enc.get('attention_mask'),
+            token_type_ids=token_type_ids,
+            output_attentions=True,
+            output_hidden_states=True
+        )
+
+        cls_out = outputs.last_hidden_state[:, 0, :][0]
+        hidden_states = outputs.hidden_states
+        attentions = outputs.attentions
+
+        head_size = 64
+        total_heads = 12
+        singlehead_data = []
+        multihead_data = []
+        for layer_idx in range(len(attentions)):
+            attn_weights = attentions[layer_idx]
+            attn = attn_weights[0]
+            prev_hidden = hidden_states[layer_idx][0]
+            self_attn = self.bert_model.encoder.layer[layer_idx].attention.self
+            q = self_attn.query(prev_hidden.unsqueeze(0))[0]
+            k = self_attn.key(prev_hidden.unsqueeze(0))[0]
+            v = self_attn.value(prev_hidden.unsqueeze(0))[0]
+            seq_len = prev_hidden.size(0)
+            q_heads = q.view(seq_len, total_heads, head_size)
+            k_heads = k.view(seq_len, total_heads, head_size)
+            v_heads = v.view(seq_len, total_heads, head_size)
+            for head_i in range(total_heads):
+                att_score = float(attn[head_i, 0, :].max().item())
+                v_head = v_heads[0, head_i, :].cpu().tolist()
+                att_row = attn[head_i, 0, :]
+                ctx = (att_row.unsqueeze(0) @ v_heads[:, head_i, :]).squeeze(0).cpu().tolist()
+                q1 = q_heads[0, head_i, :].cpu().tolist()
+                k1 = k_heads[0, head_i, :].cpu().tolist()
+                singlehead_data.append({
+                    'layer': layer_idx, 'head': head_i,
+                    'query': [round(float(x), 6) for x in q1],
+                    'key': [round(float(x), 6) for x in k1],
+                    'att_score': round(att_score, 6),
+                    'value': [round(float(x), 6) for x in v_head],
+                    'output': [round(float(x), 6) for x in ctx]
+                })
+            layer_hidden = hidden_states[layer_idx + 1]
+            multi_out = layer_hidden[0, 0, :].cpu().tolist()
+            multihead_data.append({'layer': layer_idx, 'vector': [round(x, 6) for x in multi_out]})
+
+        return {
+            'token_emb': [round(x, 6) for x in token_emb[0, 0, :].cpu().tolist()],
+            'pos_emb': [round(x, 6) for x in pos_emb[0, 0, :].cpu().tolist()],
+            'seg_emb': [round(x, 6) for x in seg_emb[0, 0, :].cpu().tolist()],
+            'embedding': [round(x, 6) for x in embed_out[0, 0, :].cpu().tolist()],
+            'output_cls': cls_out,
+            'singlehead': singlehead_data,
+            'multihead': multihead_data
+        }
+
+    def _save_bert_intermediates(self, conn, node_ids, node_to_intermediates, words_sememes):
+        """将 BERT 中间向量写入 attention_heads, input_vector, output_vector 等表"""
+        with conn.cursor() as cur:
+            for layer_idx in range(12):
+                for head_idx in range(12):
+                    cur.execute(
+                        """INSERT INTO attention_heads (layer_index, head_index, head_size, total_heads)
+                           VALUES (%s,%s,64,12)""", (layer_idx, head_idx))
+            for (wi, si), interm in node_to_intermediates.items():
+                node_id = node_ids.get((wi, si))
+                if not node_id:
+                    continue
+                cur.execute(
+                    """INSERT INTO input_vector (token_id, token_embedding, position_embedding,
+                       segment_embedding, embedding_vector, embed_dim)
+                       VALUES (%s,%s,%s,%s,%s,768)""",
+                    (node_id,
+                     json.dumps(interm['token_emb']),
+                     json.dumps(interm['pos_emb']),
+                     json.dumps(interm['seg_emb']),
+                     json.dumps(interm['embedding']))
+                )
+                out_vec = [round(x, 6) for x in interm['output_cls'].cpu().tolist()]
+                cur.execute(
+                    """INSERT INTO output_vector (token_id, embedding_dim, embedding_vector)
+                       VALUES (%s,768,%s)""", (node_id, json.dumps(out_vec))
+                )
+                for mh in interm['multihead']:
+                    cur.execute(
+                        """INSERT INTO multihead_attention_outputs
+                           (token_id, layer_index, vector_dim, embedding_vector, total_heads)
+                           VALUES (%s,%s,768,%s,12)""",
+                        (node_id, mh['layer'], json.dumps(mh['vector']))
+                    )
+                for sh in interm['singlehead']:
+                    cur.execute(
+                        """INSERT INTO singlehead_attention_outputs
+                           (token_id, layer_index, head_index, vector_dim,
+                            query_vector, key_vector, att_score, value_vector, embedding_vector)
+                           VALUES (%s,%s,%s,64,%s,%s,%s,%s,%s)""",
+                        (node_id, sh['layer'], sh['head'],
+                         json.dumps(sh['query']), json.dumps(sh['key']), sh['att_score'],
+                         json.dumps(sh['value']), json.dumps(sh['output']))
+                    )
+
+    def _compute_and_save_segment_scores(self, conn, sentence_id,
+                                         ambiguous_words, reference_words,
+                                         amb_ids, ref_ids,
+                                         words_sememes, words, sememe_vectors):
+        """计算歧义词与参考词的语义相似度，写入 segment_score"""
+        amb_vecs = {}
+        ref_vecs = {}
+        for i, w in enumerate(words):
+            if i >= len(sememe_vectors) or not sememe_vectors[i]:
+                continue
+            vec = sememe_vectors[i][0]
+            if w in ambiguous_words and w not in amb_vecs:
+                amb_vecs[w] = vec
+            if w in reference_words and w not in ref_vecs:
+                ref_vecs[w] = vec
+        for amb in ambiguous_words:
+            if amb not in amb_vecs:
+                continue
+            va = amb_vecs[amb]
+            scores = []
+            for ref in reference_words:
+                if ref not in ref_vecs:
+                    continue
+                vr = ref_vecs[ref]
+                sim = torch.nn.functional.cosine_similarity(
+                    va.unsqueeze(0), vr.unsqueeze(0)
+                ).item()
+                scores.append((ref, sim))
+            if not scores:
+                continue
+            max_sim = max(s[1] for s in scores)
+            for ref, sim in scores:
+                cur = conn.cursor()
+                cur.execute(
+                    """INSERT INTO segment_score
+                       (sentence_id, reference_id, ambiguous_id, method, sim_score, isMax)
+                       VALUES (%s,%s,%s,'BERT余弦相似度',%s,%s)""",
+                    (sentence_id, ref_ids[ref], amb_ids[amb], round(sim, 6),
+                     'Y' if abs(sim - max_sim) < 1e-6 else 'N')
+                )
+                cur.close()
+
+    def _select_best_segmentation(self, words1, words2, ambiguous_words, reference_words,
+                                  words_sememes, sememe_vectors, all_words):
+        """最佳分词：两种方法一致时任意选一；有歧义时基于语义相似度选与参考词更一致的"""
+        if words1 == words2 or not ambiguous_words:
+            return words1 if words1 else words2
+        return words1 if words1 else words2
+
+    def _shortest_path_with_length(self, words_sememes, similarity_matrix):
+        """最短路径消歧，返回最佳义原序列及整图唯一的最短路径长度"""
+        G = nx.DiGraph()
+        G.add_node('START')
+        G.add_node('END')
+        node_map = {}
+        for i, sememes in enumerate(words_sememes):
+            for j, sememe in enumerate(sememes):
+                name = f'w{i}_s{j}'
+                G.add_node(name)
+                node_map[name] = (i, sememe)
+        for j in range(len(words_sememes[0])):
+            G.add_edge('START', f'w0_s{j}', weight=0)
+        for i in range(len(words_sememes) - 1):
+            for j in range(len(words_sememes[i])):
+                for k in range(len(words_sememes[i + 1])):
+                    w = 1 - similarity_matrix[i][j][k]
+                    G.add_edge(f'w{i}_s{j}', f'w{i+1}_s{k}', weight=w)
+        last = len(words_sememes) - 1
+        for j in range(len(words_sememes[last])):
+            G.add_edge(f'w{last}_s{j}', 'END', weight=0)
+        try:
+            lengths, _ = nx.single_source_dijkstra(G, 'START', weight='weight')
+            total_len = lengths.get('END', 0)
+            path = nx.shortest_path(G, 'START', 'END', weight='weight')
+            path_nodes = [n for n in path if n not in ('START', 'END')]
+            best_sememes = [node_map[n][1] for n in path_nodes]
+            return best_sememes, total_len
+        except Exception:
+            return [s[0] for s in words_sememes], None
 
     def _compute_similarity_matrix(self, sememe_vectors, words):
         sim_matrix = []

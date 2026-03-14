@@ -18,7 +18,7 @@ DB_CONFIG = {
     'host': '127.0.0.1',
     'port': 3306,
     'user': 'root',
-    'password': 'password',
+    'password': '0000',
     'database': 'entitydisambiguation',
     'charset': 'utf8mb4',
     'cursorclass': pymysql.cursors.DictCursor
@@ -239,7 +239,56 @@ def get_disambiguation(sid):
             hownet = cur.fetchall()
             for h in hownet:
                 if isinstance(h.get('all_sememes'),str): h['all_sememes']=json.loads(h['all_sememes'])
-        return jsonify({'ambiguous':ambiguous,'scores':scores,'shortest_paths':paths,'hownet':hownet})
+            cur.execute("SELECT method,word_index,segment FROM text_segmentation WHERE sentence_id=%s ORDER BY method,word_index",(sid,))
+            text_seg = cur.fetchall()
+            cur.execute("SELECT word_index,segment FROM best_segmentation WHERE sentence_id=%s ORDER BY word_index",(sid,))
+            best_seg = cur.fetchall()
+            cur.execute("SELECT reference_id,segment FROM reference WHERE sentence_id=%s",(sid,))
+            reference = cur.fetchall()
+            cur.execute("SELECT node_id,word_index,node_index,node_value FROM network_nodes WHERE sentence_id=%s ORDER BY word_index,node_index",(sid,))
+            network_nodes = cur.fetchall()
+            cur.execute("SELECT from_node_id,to_node_id,weight_value FROM network_edges WHERE sentence_id=%s",(sid,))
+            network_edges = cur.fetchall()
+            total_path_len = None
+            cur.execute("SELECT shortest_path_length FROM shortest_path WHERE sentence_id=%s AND word_index=0 LIMIT 1",(sid,))
+            row = cur.fetchone()
+            if row and row.get('shortest_path_length') is not None:
+                total_path_len = row['shortest_path_length']
+        return jsonify({
+            'ambiguous':ambiguous,'scores':scores,'shortest_paths':paths,'hownet':hownet,
+            'text_segmentation':text_seg,'best_segmentation':best_seg,'reference':reference,
+            'network_nodes':network_nodes,'network_edges':network_edges,
+            'total_path_length':total_path_len
+        })
+    finally:
+        conn.close()
+
+@app.route('/api/bert_vectors/<int:sid>', methods=['GET'])
+@login_required
+def get_bert_vectors(sid):
+    """获取 BERT 中间向量（input_vector, output_vector 等），可选 node_id 限制"""
+    node_id = request.args.get('node_id', type=int)
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT nn.node_id,nn.word_index,nn.node_index,nn.node_value FROM network_nodes nn WHERE nn.sentence_id=%s ORDER BY nn.node_id LIMIT 20",(sid,))
+            nodes = cur.fetchall()
+            if not nodes:
+                return jsonify({'nodes':[],'input_vectors':[],'output_vectors':[]})
+            node_ids = [n['node_id'] for n in nodes]
+            if node_id is not None:
+                node_ids = [n for n in node_ids if n == node_id]
+            placeholders = ','.join(['%s']*len(node_ids)) if node_ids else '0'
+            cur.execute(f"SELECT * FROM input_vector WHERE token_id IN ({placeholders})", tuple(node_ids))
+            inp = cur.fetchall()
+            cur.execute(f"SELECT * FROM output_vector WHERE token_id IN ({placeholders})", tuple(node_ids))
+            out = cur.fetchall()
+            for r in inp:
+                for k in ('token_embedding','position_embedding','segment_embedding','embedding_vector'):
+                    if isinstance(r.get(k),str): r[k]=json.loads(r[k])
+            for r in out:
+                if isinstance(r.get('embedding_vector'),str): r['embedding_vector']=json.loads(r['embedding_vector'])
+        return jsonify({'nodes':nodes,'input_vectors':inp,'output_vectors':out})
     finally:
         conn.close()
 
