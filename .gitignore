@@ -1,0 +1,13 @@
+# BERT 模型（由 transformers 自动下载，不要提交）
+bert-base-chinese/
+
+# 可选：BiLSTM 模型较大，如遇问题可取消注释
+# BiLSTM_CRF/model.bin
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
