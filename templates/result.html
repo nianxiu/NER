@@ -452,6 +452,7 @@ async function loadAll() {
     ]);
 
     bilstmData = bilstmRes;
+    window.DISAMB_DATA = disambRes; // 保存供全屏模式使用
 
     // Badge
     document.getElementById('sentence-badge').textContent = sentRes.sentence || '';
@@ -753,7 +754,7 @@ function renderEntities(rows) {
     </div>`).join('');
 }
 
-/* ── 文本分割与最佳分割（左右卡片对比布局）── */
+/* ── 文本分割与最佳分割（重新设计布局）── */
 function renderSegmentation(data) {
   const panel = document.getElementById('segmentation-panel');
   if (!data.text_segmentation) { panel.innerHTML = '<div style="color:var(--muted);">暂无分割数据</div>'; return; }
@@ -768,47 +769,227 @@ function renderSegmentation(data) {
   const methods = Object.keys(byMethod);
   if (methods.length === 0) { panel.innerHTML = '<div style="color:var(--muted);">无分割数据</div>'; return; }
   
-  // 获取歧义词项列表
-  const ambiguousSet = new Set((data.ambiguous || []).map(a => a.segment));
-  const hasAmbiguous = ambiguousSet.size > 0;
+  // 获取歧义词项列表（按方法分组）
+  const ambiguousByMethod = {};
+  (data.ambiguous || []).forEach(a => {
+    const method = a.method || '未知';
+    if (!ambiguousByMethod[method]) ambiguousByMethod[method] = [];
+    ambiguousByMethod[method].push(a.segment);
+  });
   
-  let html = '<div class="grid-2">';
+  // 获取参考词项列表
+  const referenceList = data.reference || [];
+  
+  // 获取语义相似度得分（按方法分组）
+  const scoresByMethod = {};
+  console.log('后端返回的 scores:', data.scores);
+  (data.scores || []).forEach(s => {
+    const method = s.method || '未知';
+    console.log('score method:', method, 'score:', s);
+    if (!scoresByMethod[method]) scoresByMethod[method] = [];
+    scoresByMethod[method].push(s);
+  });
+  console.log('scoresByMethod:', scoresByMethod);
+  
+  // 获取最佳分词结果
+  const bestSeg = (data.best_segmentation || []).map(b => b.segment);
+  const hasBestSeg = bestSeg.length > 0;
+  
+  // 定义方法名称和歧义词项列表 - 提前定义以解决作用域问题
+  const method1 = methods[0];
+  const method2 = methods[1];
+  const amb1List = ambiguousByMethod[method1] || [];
+  const amb2List = ambiguousByMethod[method2] || [];
+  const allAmbiguous = [...amb1List, ...amb2List];
+  const ambiguousSet = new Set(allAmbiguous);
+  
+  let html = '';
+  
+  // ① 两种分词方法对比卡片（顶部）
+  html += '<div style="margin-bottom:20px;">';
+  html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">01 · 两种分词方法对比</div>';
+  html += '<div class="grid-2">';
   
   // 左卡片：方法 1
   if (methods[0]) {
-    const method1 = methods[0];
     const segs1 = byMethod[method1];
-    html += `<div class="card">
-      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">${method1}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">`;
+    html += '<div class="card">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">' + method1 + '</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
     segs1.forEach(s => {
       const isAmb = ambiguousSet.has(s);
-      html += `<span class="sememe-tag" style="${isAmb?'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)':''}">${s}${isAmb?' ⚡':''}</span>`;
+      const styleStr = isAmb 
+        ? 'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)'
+        : 'border-color:var(--border);color:var(--text);background:var(--card)';
+      html += '<span class="sememe-tag" style="' + styleStr + '">' + s + (isAmb ? ' ⚡' : '') + '</span>';
     });
-    html += `</div></div>`;
+    html += '</div></div>';
   }
   
   // 右卡片：方法 2
   if (methods[1]) {
-    const method2 = methods[1];
     const segs2 = byMethod[method2];
-    html += `<div class="card">
-      <div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">${method2}</div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;">`;
+    html += '<div class="card">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">' + method2 + '</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
     segs2.forEach(s => {
       const isAmb = ambiguousSet.has(s);
-      html += `<span class="sememe-tag" style="${isAmb?'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)':''}">${s}${isAmb?' ⚡':''}</span>`;
+      const styleStr = isAmb 
+        ? 'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)'
+        : 'border-color:var(--border);color:var(--text);background:var(--card)';
+      html += '<span class="sememe-tag" style="' + styleStr + '">' + s + (isAmb ? ' ⚡' : '') + '</span>';
     });
-    html += `</div></div>`;
+    html += '</div></div>';
   }
   
-  html += '</div>';
+  html += '</div></div>';
   
-  // 歧义词项提示
-  if (!hasAmbiguous) {
-    html += `<div style="margin-top:16px;padding:12px;background:rgba(0,255,157,.05);border:1px solid rgba(0,255,157,.2);border-radius:8px;text-align:center;color:var(--accent3);font-family:var(--mono);font-size:12px;">✓ 无歧义词项（两种分词方法结果一致）</div>`;
-  } else {
-    html += `<div style="margin-top:16px;font-family:var(--mono);font-size:11px;color:var(--accent4);">⚡ 歧义词项（已用黄色高亮标注）：${(data.ambiguous || []).map(a=>a.segment).join('、')}</div>`;
+  // ② 歧义词项与参考词项卡片（中部）
+  if ((amb1List.length > 0 || amb2List.length > 0) && referenceList.length > 0) {
+    html += '<div style="margin-bottom:20px;">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">02 · 歧义词项与参考词项</div>';
+    html += '<div class="grid-2">';
+    
+    // 左卡片：参考词项
+    html += '<div class="card">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--accent3);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">✓ 参考词项</div>';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
+    referenceList.forEach(r => {
+      html += '<span class="sememe-tag" style="border-color:var(--accent3);color:var(--accent3);background:rgba(0,255,157,.1);">' + r.segment + '</span>';
+    });
+    html += '</div></div>';
+    
+    // 右卡片：歧义词项（按方法分组显示）
+    html += '<div class="card">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--accent4);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">⚡ 歧义词项</div>';
+    
+    if (amb1List.length > 0) {
+      html += '<div style="margin-bottom:12px;">';
+      html += '<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-bottom:6px;">' + method1 + '：</div>';
+      html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
+      amb1List.forEach(a => {
+        html += '<span class="sememe-tag" style="border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1);">' + a + '</span>';
+      });
+      html += '</div></div>';
+    }
+    
+    if (amb2List.length > 0) {
+      html += '<div style="margin-bottom:12px;">';
+      html += '<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-bottom:6px;">' + method2 + '：</div>';
+      html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
+      amb2List.forEach(a => {
+        html += '<span class="sememe-tag" style="border-color:var(--accent2);color:var(--accent2);background:rgba(123,79,255,.1);">' + a + '</span>';
+      });
+      html += '</div></div>';
+    }
+    
+    html += '</div>';
+    
+    html += '</div></div>';
+  }
+  
+  // ③ 语义相似度得分表格（独立卡片，位于 02 和 04 之间）
+  const scores1 = scoresByMethod[method1] || [];
+  const scores2 = scoresByMethod[method2] || [];
+  
+  console.log('scores1:', scores1);
+  console.log('scores2:', scores2);
+  console.log('referenceList:', referenceList);
+  console.log('显示条件:', (scores1.length > 0 || scores2.length > 0) && referenceList.length > 0);
+  
+  // 显示得分表（只要有 scores 数据就显示）
+  if (scores1.length > 0 || scores2.length > 0) {
+    html += '<div style="margin-bottom:20px;">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">03 · 语义相似度得分表</div>';
+    
+    // 第一部分：方法 1 的得分表
+    if (scores1.length > 0) {
+      html += '<div class="card" style="margin-bottom:16px;border:1px solid var(--accent4);">';
+      html += '<div style="font-family:var(--mono);font-size:11px;color:var(--accent4);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">组 1 · ' + method1 + ' 的歧义词 × 参考词</div>';
+      html += '<table class="gate-table"><thead>';
+      html += '<tr><th>歧义词项</th><th>参考词项</th><th>语义相似度得分</th><th>是否最大值</th></tr>';
+      html += '</thead><tbody>';
+      
+      scores1.forEach(s => {
+        const ambSeg = s.amb_segment || s.ambiguous_id;
+        const refSeg = s.ref_segment || s.reference_id;
+        const simScore = (s.sim_score || 0).toFixed(6);
+        const isMax = s.isMax === 'Y';
+        
+        html += '<tr>';
+        html += '<td style="color:var(--accent4);">' + ambSeg + '</td>';
+        html += '<td style="color:var(--accent3);font-weight:600;">' + refSeg + '</td>';
+        html += '<td style="color:var(--text);font-family:var(--mono);">' + simScore + '</td>';
+        html += '<td>' + (isMax ? '<span style="color:var(--accent3);font-weight:700;">✓ 是</span>' : '<span style="color:var(--muted);">否</span>') + '</td>';
+        html += '</tr>';
+      });
+      
+      html += '</tbody></table></div>';
+    }
+    
+    // 第二部分：方法 2 的得分表
+    if (scores2.length > 0) {
+      html += '<div class="card" style="margin-bottom:16px;border:1px solid var(--accent2);">';
+      html += '<div style="font-family:var(--mono);font-size:11px;color:var(--accent2);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">组 2 · ' + method2 + ' 的歧义词 × 参考词</div>';
+      html += '<table class="gate-table"><thead>';
+      html += '<tr><th>歧义词项</th><th>参考词项</th><th>语义相似度得分</th><th>是否最大值</th></tr>';
+      html += '</thead><tbody>';
+      
+      scores2.forEach(s => {
+        const ambSeg = s.amb_segment || s.ambiguous_id;
+        const refSeg = s.ref_segment || s.reference_id;
+        const simScore = (s.sim_score || 0).toFixed(6);
+        const isMax = s.isMax === 'Y';
+        
+        html += '<tr>';
+        html += '<td style="color:var(--accent2);">' + ambSeg + '</td>';
+        html += '<td style="color:var(--accent3);font-weight:600;">' + refSeg + '</td>';
+        html += '<td style="color:var(--text);font-family:var(--mono);">' + simScore + '</td>';
+        html += '<td>' + (isMax ? '<span style="color:var(--accent3);font-weight:700;">✓ 是</span>' : '<span style="color:var(--muted);">否</span>') + '</td>';
+        html += '</tr>';
+      });
+      
+      html += '</tbody></table></div>';
+    }
+    
+    html += '</div>';
+  }
+  
+  // ④ 最佳分词结果（底部）
+  if (hasBestSeg) {
+    html += '<div style="margin-top:20px;">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">04 · 最佳分词结果</div>';
+    html += '<div class="card" style="border:1px solid var(--accent3);background:rgba(0,255,157,.05);">';
+    html += '<div style="display:flex;flex-wrap:wrap;gap:6px;">';
+    bestSeg.forEach(s => {
+      const isAmb = ambiguousSet.has(s);
+      const styleStr = isAmb 
+        ? 'border-color:var(--accent4);color:var(--accent4);background:rgba(255,184,0,.1)'
+        : 'border-color:var(--accent3);color:var(--accent3);background:rgba(0,255,157,.1)';
+      html += '<span class="sememe-tag" style="' + styleStr + '">' + s + (isAmb ? ' ⚡' : '') + '</span>';
+    });
+    html += '</div>';
+    
+    // 判断是否两种方法一致
+    const method1Segs = byMethod[methods[0]] || [];
+    const method2Segs = byMethod[methods[1]] || [];
+    const isConsistent = JSON.stringify(method1Segs) === JSON.stringify(method2Segs);
+    
+    // 判断最佳分割来自哪个方法
+    let bestMethod = '';
+    if (isConsistent) {
+      bestMethod = '两种方法结果一致';
+    } else if (JSON.stringify(bestSeg) === JSON.stringify(method1Segs)) {
+      bestMethod = '选择组 1 (' + method1 + ') 的分词结果';
+    } else if (JSON.stringify(bestSeg) === JSON.stringify(method2Segs)) {
+      bestMethod = '选择组 2 (' + method2 + ') 的分词结果';
+    } else {
+      bestMethod = '基于语义相似度选择最优分词方案';
+    }
+    
+    html += '<div style="margin-top:12px;padding:12px;background:rgba(0,212,255,.05);border:1px solid rgba(0,212,255,.2);border-radius:8px;">';
+    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--accent3);">✓ ' + bestMethod + '</div>';
+    html += '</div></div></div>';
   }
   
   panel.innerHTML = html;
@@ -832,68 +1013,31 @@ function renderNetwork(data) {
     byEntity[ei].push(n);
   });
   
+  const sortedEntities = Object.keys(byEntity).map(Number).sort((a,b)=>a-b);
+  
   let html = '';
   
-  // 1. 图结构可视化（简化版，仅显示节点层）
+  // 1. 图结构可视化（SVG 绘制，带边权重）
   html += '<div class="card" style="margin-bottom:20px;">';
-  html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">语义网络结构 (分层全连接)</div>';
-  html += '<div class="path-graph" style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;">';
-  
-  const sortedEntities = Object.keys(byEntity).map(Number).sort((a,b)=>a-b);
-  sortedEntities.forEach((ei, i) => {
-    const pathNode = paths.find(p => p.word_index === ei);
-    const bestIdx = pathNode ? pathNode.node_index : 0;
-    
-    html += '<div style="display:flex;flex-direction:column;gap:4px;">';
-    (byEntity[ei] || []).forEach((n, j) => {
-      const isBest = j === bestIdx;
-      const label = n.node_value || '—';
-      html += `<div class="path-node ${isBest?'best':''}" style="${i===0||i===sortedEntities.length-1?'min-width:100px':'min-width:70px'}" title="${label}">${label}</div>`;
-    });
-    html += '</div>';
-    
-    if (i < sortedEntities.length - 1) {
-      html += '<span class="path-arrow" style="color:var(--border);font-size:20px;">→</span>';
-    }
-  });
-  
+  html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">';
+  html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;">语义网络结构 (分层全连接)</div>';
+  html += '<button onclick="showNetworkFullscreen()" style="padding:6px 12px;font-size:11px;background:var(--accent);color:#fff;border:none;border-radius:4px;cursor:pointer;">⛶ 全屏</button>';
   html += '</div>';
+  
+  // SVG 容器
+  html += '<div id="network-svg-container" style="width:100%;overflow-x:auto;background:var(--surface);border-radius:8px;padding:20px;">';
+  html += renderNetworkSVG(byEntity, sortedEntities, edges, paths, true); // true = 紧凑模式
+  html += '</div>';
+  
   html += '<div style="margin-top:12px;font-family:var(--mono);font-size:11px;color:var(--muted);">';
   html += `共 ${nodes.length} 个义原节点，${edges.length} 条有向边；`;
   if (totalPathLen != null) {
     html += `最短路径总长度 = <span style="color:var(--accent3)">${Number(totalPathLen).toFixed(6)}</span>`;
   }
-  html += '；绿色边框为最短路径选定义原</div>';
+  html += '；绿色边框为最短路径选定义原，点击边查看权重详情</div>';
   html += '</div>';
   
-  // 2. 边权重详情表
-  if (edges.length > 0) {
-    html += '<div class="card" style="margin-bottom:20px;">';
-    html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">边权重详情 (权重=1-余弦相似度)</div>';
-    html += '<table class="gate-table"><thead>';
-    html += '<tr><th>起点节点</th><th>终点节点</th><th>权重值</th></tr>';
-    html += '</thead><tbody>';
-    
-    edges.slice(0, 50).forEach(e => {  // 限制显示前 50 条边
-      const fromNode = nodes.find(n => n.node_id === e.from_node_id);
-      const toNode = nodes.find(n => n.node_id === e.to_node_id);
-      const fromLabel = fromNode ? fromNode.node_value : '?';
-      const toLabel = toNode ? toNode.node_value : '?';
-      html += '<tr>';
-      html += `<td style="color:var(--text)">${fromLabel || '?'}</td>`;
-      html += `<td style="color:var(--text)">${toLabel || '?'}</td>`;
-      html += `<td style="color:var(--accent3)">${(e.weight_value||0).toFixed(6)}</td>`;
-      html += '</tr>';
-    });
-    
-    html += '</tbody></table>';
-    if (edges.length > 50) {
-      html += `<div style="font-family:var(--mono);font-size:10px;color:var(--muted);margin-top:8px;">仅显示前 50 条边，共 ${edges.length} 条</div>`;
-    }
-    html += '</div>';
-  }
-  
-  // 3. 最短路径详情
+  // 2. 最短路径详情
   if (paths.length > 0 && totalPathLen != null) {
     html += '<div class="card">';
     html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:12px;letter-spacing:.08em;text-transform:uppercase;">最短路径结果</div>';
@@ -915,6 +1059,189 @@ function renderNetwork(data) {
   }
   
   panel.innerHTML = html;
+}
+
+// 渲染语义网络 SVG（支持紧凑和全屏两种模式，可控制是否显示最短路径）
+function renderNetworkSVG(byEntity, sortedEntities, edges, paths, compact = true, showShortestPath = true) {
+  const nodeRadius = compact ? 20 : 30;
+  const layerGap = compact ? 120 : 180;
+  const nodeGap = compact ? 15 : 25;
+  const svgWidth = sortedEntities.length * layerGap + 80;
+  
+  // 计算最大层高度
+  let maxNodesInLayer = 1;
+  sortedEntities.forEach(ei => {
+    if (byEntity[ei].length > maxNodesInLayer) maxNodesInLayer = byEntity[ei].length;
+  });
+  const svgHeight = maxNodesInLayer * (nodeRadius * 2 + nodeGap) + 40;
+  
+  // 构建边权重查找表
+  const edgeWeightMap = {};
+  edges.forEach(e => {
+    const key = `${e.from_node_id}-${e.to_node_id}`;
+    edgeWeightMap[key] = e.weight_value;
+  });
+  
+  // 最短路径节点集合（仅在 showShortestPath=true 时高亮）
+  const shortestPathNodeIds = new Set();
+  if (showShortestPath) {
+    paths.forEach(p => {
+      const nodeId = byEntity[p.word_index]?.[p.node_index]?.node_id;
+      if (nodeId) shortestPathNodeIds.add(nodeId);
+    });
+  }
+  
+  let svg = `<svg width="${svgWidth}" height="${svgHeight}" style="display:block;margin:0 auto;">`;
+  svg += '<defs>';
+  svg += '<marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">';
+  svg += '<polygon points="0 0, 10 3.5, 0 7" fill="#607D8B" opacity="0.6"/>';
+  svg += '</marker>';
+  svg += '<marker id="arrowhead-best" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">';
+  svg += '<polygon points="0 0, 10 3.5, 0 7" fill="#00D4FF" opacity="0.9"/>';
+  svg += '</marker>';
+  svg += '</defs>';
+  
+  // 计算节点坐标
+  const nodeCoords = {};
+  sortedEntities.forEach((ei, layerIdx) => {
+    const layerNodes = byEntity[ei] || [];
+    const layerHeight = layerNodes.length * (nodeRadius * 2 + nodeGap);
+    const startY = (svgHeight - layerHeight) / 2;
+    
+    layerNodes.forEach((n, nodeIdx) => {
+      const x = layerIdx * layerGap + 60;
+      const y = startY + nodeIdx * (nodeRadius * 2 + nodeGap) + nodeRadius;
+      nodeCoords[n.node_id] = { x, y, node: n };
+    });
+  });
+  
+  // 绘制边（带权重标签）
+  edges.forEach(e => {
+    const from = nodeCoords[e.from_node_id];
+    const to = nodeCoords[e.to_node_id];
+    if (!from || !to) return;
+    
+    const isBestPath = shortestPathNodeIds.has(from.node.node_id) && shortestPathNodeIds.has(to.node.node_id);
+    const strokeColor = isBestPath ? '#00D4FF' : '#607D8B';
+    const strokeWidth = isBestPath ? 2.5 : 1;
+    const opacity = isBestPath ? 0.9 : 0.4;
+    
+    // 计算从圆心到圆周的起点和终点
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    const unitX = dx / dist;
+    const unitY = dy / dist;
+    
+    const startX = from.x + unitX * nodeRadius;
+    const startY = from.y + unitY * nodeRadius;
+    const endX = to.x - unitX * nodeRadius;
+    const endY = to.y - unitY * nodeRadius;
+    
+    // 计算中点位置用于显示权重（精确在边的中间）
+    const midX = (startX + endX) / 2;
+    const midY = (startY + endY) / 2;
+    
+    // 绘制边线
+    svg += `<line x1="${startX}" y1="${startY}" `;
+    svg += `x2="${endX}" y2="${endY}" `;
+    svg += `stroke="${strokeColor}" stroke-width="${strokeWidth}" opacity="${opacity}" `;
+    svg += `marker-end="url(#${isBestPath ? 'arrowhead-best' : 'arrowhead'})"/>`;
+    
+    // 显示权重值（在边的中点，添加背景以增强可读性）
+    const weight = (e.weight_value || 0).toFixed(3);
+    const fontSize = compact ? 9 : 11;
+    svg += `<g transform="translate(${midX},${midY})">`;
+    svg += `<rect x="-${weight.length * fontSize * 0.35}" y="-${fontSize}" `;
+    svg += `width="${weight.length * fontSize * 0.7}" height="${fontSize * 1.8}" `;
+    svg += `fill="${isBestPath ? 'rgba(0,212,255,0.8)' : 'rgba(96,125,139,0.8)'}" rx="2"/>`;
+    svg += `<text text-anchor="middle" dominant-baseline="middle" `;
+    svg += `font-family="monospace" font-size="${fontSize}" fill="white" font-weight="600">${weight}</text>`;
+    svg += `</g>`;
+  });
+  
+  // 绘制节点（圆形）
+  sortedEntities.forEach((ei, layerIdx) => {
+    const layerNodes = byEntity[ei] || [];
+    layerNodes.forEach((n, nodeIdx) => {
+      const coords = nodeCoords[n.node_id];
+      const isBest = shortestPathNodeIds.has(n.node_id);
+      const label = n.node_value || '—';
+      
+      // 长文本处理：显示两边，中间省略号
+      const displayLabel = formatLongText(label, compact ? 6 : 8);
+      
+      // 根据 showShortestPath 和 isBest 决定是否高亮
+      const shouldHighlight = showShortestPath && isBest;
+      
+      // 创建唯一 ID 用于 tooltip
+      const tooltipId = `tooltip-${n.node_id}`;
+      
+      // 节点圆形背景（根据 shouldHighlight 决定样式）
+      svg += `<g transform="translate(${coords.x},${coords.y})">`;
+      svg += `<circle r="${nodeRadius}" `;
+      svg += `fill="${shouldHighlight ? 'rgba(0,212,255,0.15)' : 'var(--card)'}" `;
+      svg += `stroke="${shouldHighlight ? '#00D4FF' : 'var(--border)'}" stroke-width="${shouldHighlight ? 2.5 : 1.5}"/>`;
+      
+      // 节点文本
+      svg += `<text text-anchor="middle" dominant-baseline="middle" `;
+      svg += `font-family="var(--sans)" font-size="${compact ? 10 : 12}" `;
+      svg += `fill="${shouldHighlight ? 'var(--accent3)' : 'var(--text)'}" font-weight="${shouldHighlight ? '700' : '400'}">${displayLabel}</text>`;
+      
+      // 添加 title 元素实现 tooltip（鼠标悬浮显示完整信息）
+      svg += `<title>${label}</title>`;
+      svg += `</g>`;
+    });
+  });
+  
+  svg += '</svg>';
+  return svg;
+}
+
+// 格式化长文本：显示两边，中间省略号
+function formatLongText(text, maxLength) {
+  if (!text || text.length <= maxLength) return text;
+  
+  if (maxLength < 4) {
+    return text.substring(0, 2) + '...' + text.substring(text.length - 1);
+  }
+  
+  const startLen = Math.floor((maxLength - 3) / 2);
+  const endLen = maxLength - 3 - startLen;
+  return text.substring(0, startLen) + '...' + text.substring(text.length - endLen);
+}
+
+// 全屏显示语义网络
+function showNetworkFullscreen() {
+  const data = window.DISAMB_DATA || {};
+  const nodes = data.network_nodes || [];
+  const edges = data.network_edges || [];
+  const paths = data.shortest_paths || [];
+  
+  const byEntity = {};
+  nodes.forEach(n => {
+    const ei = n.word_index;
+    if (!byEntity[ei]) byEntity[ei] = [];
+    byEntity[ei].push(n);
+  });
+  
+  const sortedEntities = Object.keys(byEntity).map(Number).sort((a,b)=>a-b);
+  
+  const overlay = document.createElement('div');
+  overlay.id = 'network-fullscreen-overlay';
+  overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.9);z-index:9999;display:flex;flex-direction:column;';
+  
+  overlay.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;padding:16px 24px;background:var(--surface);border-bottom:1px solid var(--border);">
+      <div style="font-family:var(--mono);font-size:14px;color:var(--text);font-weight:700;">语义网络全屏视图</div>
+      <button onclick="document.getElementById('network-fullscreen-overlay').remove()" style="padding:8px 16px;font-size:13px;background:var(--accent);color:#fff;border:none;border-radius:4px;cursor:pointer;">✕ 关闭</button>
+    </div>
+    <div style="flex:1;overflow:auto;padding:40px;background:var(--bg);">
+      ${renderNetworkSVG(byEntity, sortedEntities, edges, paths, false)}
+    </div>
+  `;
+  
+  document.body.appendChild(overlay);
 }
 
 /* ── 消歧结果 ── */
@@ -964,21 +1291,42 @@ function renderDisambiguation(data) {
     
     html += '</div>';
 
-    // 评分表
+    // 评分表（使用一个大框包裹两组数据）
     if (data.scores && data.scores.length) {
-      html += '<div style="margin-top:20px;font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">语义相似度得分</div>';
-      html += '<table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否最大</th></tr></thead><tbody>';
-      
-      (data.scores || []).forEach(s => {
-        html += '<tr>';
-        html += `<td style="color:var(--accent)">${s.amb_segment||'—'}</td>`;
-        html += `<td>${s.ref_segment||'—'}</td>`;
-        html += `<td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td>`;
-        html += `<td>${s.isMax==='Y'?'<span style="color:var(--accent3)">✓ 最大</span>':'—'}</td>`;
-        html += '</tr>';
+      // 按 method 分组
+      const scoresByMethod = {};
+      data.scores.forEach(s => {
+        const method = s.method || 'Unknown';
+        if (!scoresByMethod[method]) scoresByMethod[method] = [];
+        scoresByMethod[method].push(s);
       });
       
-      html += '</tbody></table>';
+      html += '<div style="margin-top:20px;">';
+      html += '<div style="font-family:var(--mono);font-size:11px;color:var(--muted);margin-bottom:10px;letter-spacing:.08em;text-transform:uppercase;">语义相似度得分（每个分词方法一个全局最大值）</div>';
+      html += '<div class="card" style="background:linear-gradient(135deg, rgba(0,212,255,0.03), rgba(0,255,157,0.03));border:1px solid var(--border);">';
+      
+      Object.keys(scoresByMethod).forEach(method => {
+        const methodScores = scoresByMethod[method];
+        html += '<div style="margin-bottom:20px;">';
+        html += `<div style="font-family:var(--mono);font-size:12px;font-weight:700;color:var(--accent);margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);">${method}</div>`;
+        html += '<table class="gate-table"><thead><tr><th>歧义词</th><th>参考词</th><th>相似度</th><th>是否最大</th></tr></thead><tbody>';
+        
+        methodScores.forEach(s => {
+          html += '<tr>';
+          html += `<td style="color:var(--accent)">${s.amb_segment||'—'}</td>`;
+          html += `<td>${s.ref_segment||'—'}</td>`;
+          html += `<td style="color:var(--accent3)">${(s.sim_score||0).toFixed(4)}</td>`;
+          html += `<td>${s.isMax==='Y'?'<span style="color:var(--accent3);font-weight:700;">✓ 全局最大</span>':'—'}</td>`;
+          html += '</tr>';
+        });
+        
+        html += '</tbody></table>';
+        html += '</div>';
+      });
+      
+      html += '<div style="font-family:var(--mono);font-size:10px;color:var(--muted);padding-top:12px;border-top:1px solid var(--border);">';
+      html += '说明：每个分词方法下的所有歧义词与参考词的相似度计算中，只有一个全局最大值（isMax=Y），用于比较两种分词方法的优劣</div>';
+      html += '</div></div>';
     }
     panel.innerHTML = html;
   }

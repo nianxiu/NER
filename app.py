@@ -92,6 +92,7 @@ def api_login():
     conn = get_db()
     try:
         with conn.cursor() as cur:
+
             cur.execute(
                 "SELECT user_id,username,role,is_active FROM users WHERE username=%s AND password=%s",
                 (username, sha256(password))
@@ -231,7 +232,7 @@ def get_disambiguation(sid):
         with conn.cursor() as cur:
             cur.execute("SELECT * FROM ambiguous WHERE sentence_id=%s",(sid,))
             ambiguous = cur.fetchall()
-            cur.execute("SELECT ss.*,a.segment AS amb_segment,r.segment AS ref_segment FROM segment_score ss LEFT JOIN ambiguous a ON ss.ambiguous_id=a.ambiguous_id LEFT JOIN reference r ON ss.reference_id=r.reference_id WHERE ss.sentence_id=%s",(sid,))
+            cur.execute("SELECT ss.*,a.segment AS amb_segment,r.segment AS ref_segment,a.method AS method FROM segment_score ss LEFT JOIN ambiguous a ON ss.ambiguous_id=a.ambiguous_id LEFT JOIN reference r ON ss.reference_id=r.reference_id WHERE ss.sentence_id=%s",(sid,))
             scores = cur.fetchall()
             cur.execute("SELECT * FROM shortest_path WHERE sentence_id=%s ORDER BY word_index",(sid,))
             paths = cur.fetchall()
@@ -239,7 +240,7 @@ def get_disambiguation(sid):
             hownet = cur.fetchall()
             for h in hownet:
                 if isinstance(h.get('all_sememes'),str): h['all_sememes']=json.loads(h['all_sememes'])
-            cur.execute("SELECT method,word_index,segment FROM text_segmentation WHERE sentence_id=%s ORDER BY method,word_index",(sid,))
+            cur.execute("SELECT method,segment FROM text_segmentation WHERE sentence_id=%s ORDER BY method",(sid,))
             text_seg = cur.fetchall()
             cur.execute("SELECT word_index,segment FROM best_segmentation WHERE sentence_id=%s ORDER BY word_index",(sid,))
             best_seg = cur.fetchall()
@@ -260,6 +261,11 @@ def get_disambiguation(sid):
             'network_nodes':network_nodes,'network_edges':network_edges,
             'total_path_length':total_path_len
         })
+    except Exception as e:
+        print(f'获取消歧数据失败 (sid={sid}): {e}')
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': str(e)}), 500
     finally:
         conn.close()
 

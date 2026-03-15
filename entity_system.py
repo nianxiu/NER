@@ -547,12 +547,16 @@ class EntityDisambiguationSystem:
         return merged
 
     def _find_ambiguous_and_reference(self, words1, words2):
-        """找出歧义词项（两种方法结果不同）和参考词项（共有的上下文词）"""
+        """找出两种方法各自的歧义词项和参考词项（共有的上下文词）"""
         set1, set2 = set(words1), set(words2)
-        ambiguous = list(set1 ^ set2)
+        # 方法 1 独有的词（歧义）
+        ambiguous1 = list(set1 - set2)
+        # 方法 2 独有的词（歧义）
+        ambiguous2 = list(set2 - set1)
+        # 两种方法共有的词（参考）
         reference = list(set1 & set2)
-        return ambiguous, reference
-
+        return ambiguous1, ambiguous2, reference
+    
     def _disambiguate_and_save(self, conn, sentence_id, text, entities, ambiguous_entities):
         # 更新实体的 is_ambiguous 标志
         with conn.cursor() as cur:
@@ -565,27 +569,33 @@ class EntityDisambiguationSystem:
 
         # 两种分词方法
         words1, m1_name, words2, m2_name = self._segment_two_methods(text, entities)
-        ambiguous_words, reference_words = self._find_ambiguous_and_reference(words1, words2)
+        ambiguous1, ambiguous2, reference_words = self._find_ambiguous_and_reference(words1, words2)
 
         # 保存 text_segmentation（两种方法的原始分词）
         with conn.cursor() as cur:
             for idx, word in enumerate(words1):
                 cur.execute(
-                    """INSERT INTO text_segmentation (sentence_id, method, word_index, segment)
-                       VALUES (%s,%s,%s,%s)""", (sentence_id, m1_name, idx, word))
+                    """INSERT INTO text_segmentation (sentence_id, method, segment)
+                       VALUES (%s,%s,%s)""", (sentence_id, m1_name, word))
             for idx, word in enumerate(words2):
                 cur.execute(
-                    """INSERT INTO text_segmentation (sentence_id, method, word_index, segment)
-                       VALUES (%s,%s,%s,%s)""", (sentence_id, m2_name, idx, word))
+                    """INSERT INTO text_segmentation (sentence_id, method, segment)
+                       VALUES (%s,%s,%s)""", (sentence_id, m2_name, word))
 
-        # 保存 ambiguous 歧义词项
-        amb_ids = {}
+        # 保存 ambiguous 歧义词项（区分方法 1 和方法 2）
+        amb1_ids = {}
+        amb2_ids = {}
         with conn.cursor() as cur:
-            for seg in ambiguous_words:
+            for seg in ambiguous1:
                 cur.execute(
                     """INSERT INTO ambiguous (sentence_id, method, segment) VALUES (%s,%s,%s)""",
-                    (sentence_id, f'{m1_name}vs{m2_name}', seg))
-                amb_ids[seg] = cur.lastrowid
+                    (sentence_id, m1_name, seg))
+                amb1_ids[seg] = cur.lastrowid
+            for seg in ambiguous2:
+                cur.execute(
+                    """INSERT INTO ambiguous (sentence_id, method, segment) VALUES (%s,%s,%s)""",
+                    (sentence_id, m2_name, seg))
+                amb2_ids[seg] = cur.lastrowid
 
         # 保存 reference 参考词项
         ref_ids = {}
@@ -596,27 +606,32 @@ class EntityDisambiguationSystem:
                     (sentence_id, seg))
                 ref_ids[seg] = cur.lastrowid
 
-        # 合并词表用于后续语义网络（以方法1为主，若有歧义则用方法2补）
-        words = list(words1) if words1 else list(words2)
-        if not words:
-            words = list(dict.fromkeys(w for w in words1 + words2 if len(w) >= 1))
-
-        # HowNet 义原（无义原时用词本身表示）
+        # 合并两种分词方法的所有词（用于 BERT 向量计算和 input_vector 存储）
+        all_words = list(dict.fromkeys(w for w in words1 + words2 if len(w) >= 1))
+        
+        # HowNet 义原查询（仅针对 NER 识别的歧义实体）
+        ambiguous_entity_texts = {e['text'] for e in ambiguous_entities}
         words_sememes = []
-        for word in words:
-            sememes = self._get_word_meanings(word) or [[word]]
+        for word in all_words:
+            # 只有歧义实体才进行 HowNet 查询，其他词用词本身表示
+            if word in ambiguous_entity_texts:
+                sememes = self._get_word_meanings(word)
+                if not sememes:
+                    sememes = [[word]]
+            else:
+                sememes = [[word]]  # 非歧义实体直接用词本身
             words_sememes.append(sememes)
 
         # BERT 向量及中间结果（含 input_vector, output_vector, multihead, singlehead）
         sememe_vectors, node_to_intermediates = self._compute_sememe_vectors_with_intermediates(
-            words_sememes, words
+            words_sememes, all_words
         )
 
         # network_nodes（无义原用词本身，有义原用义原）
         node_ids = {}
         with conn.cursor() as cur:
             for wi, sememes in enumerate(words_sememes):
-                word = words[wi] if wi < len(words) else ''
+                word = all_words[wi] if wi < len(all_words) else ''
                 for si, sememe in enumerate(sememes):
                     display = '-'.join(sememe) if sememe else word
                     if display == '无义原' or not display:
@@ -629,17 +644,32 @@ class EntityDisambiguationSystem:
                     node_id = cur.lastrowid
                     node_ids[(wi, si)] = node_id
 
-        # segment_score：歧义词与参考词的语义相似度
-        if ambiguous_words and reference_words:
-            self._compute_and_save_segment_scores(
-                conn, sentence_id, ambiguous_words, reference_words,
-                amb_ids, ref_ids, words_sememes, words, sememe_vectors
-            )
+        # segment_score：分别计算方法 1 和方法 2 的歧义词与参考词的语义相似度
+        if (ambiguous1 or ambiguous2) and reference_words:
+            print(f'\n=== 语义相似度计算开始 ===')
+            print(f'方法 1 ({m1_name}): 歧义词项={len(ambiguous1)}, 参考词项={len(reference_words)}')
+            print(f'方法 2 ({m2_name}): 歧义词项={len(ambiguous2)}, 参考词项={len(reference_words)}')
+            print(f'words1: {words1}')
+            print(f'words2: {words2}')
+            print(f'all_words: {all_words}')
+            try:
+                self._compute_and_save_segment_scores_v2(
+                    conn, sentence_id, 
+                    ambiguous1, ambiguous2, reference_words,
+                    amb1_ids, amb2_ids, ref_ids, 
+                    words_sememes, all_words, sememe_vectors,
+                    m1_name, m2_name
+                )
+                print(f'✓ 语义相似度得分计算完成')
+            except Exception as e:
+                print(f'✗ 计算语义相似度得分失败：{e}')
+                import traceback
+                traceback.print_exc()
 
         # best_segmentation：基于相似度选最佳分词
-        best_words = self._select_best_segmentation(
-            words1, words2, ambiguous_words, reference_words,
-            words_sememes, sememe_vectors, words
+        best_words = self._select_best_segmentation_v2(
+            words1, words2, ambiguous1, ambiguous2, reference_words,
+            words_sememes, sememe_vectors, all_words
         )
         with conn.cursor() as cur:
             for idx, word in enumerate(best_words):
@@ -651,7 +681,7 @@ class EntityDisambiguationSystem:
         self._save_bert_intermediates(conn, node_ids, node_to_intermediates, words_sememes)
 
         # network_edges + 最短路径
-        similarity_matrix = self._compute_similarity_matrix(sememe_vectors, words)
+        similarity_matrix = self._compute_similarity_matrix(sememe_vectors, all_words)
         with conn.cursor() as cur:
             for i in range(len(words_sememes) - 1):
                 for j in range(len(words_sememes[i])):
@@ -671,7 +701,7 @@ class EntityDisambiguationSystem:
             words_sememes, similarity_matrix
         )
         with conn.cursor() as cur:
-            for wi, (word, sememe) in enumerate(zip(words, best_sememes)):
+            for wi, (word, sememe) in enumerate(zip(all_words, best_sememes)):
                 node_idx = words_sememes[wi].index(sememe) if sememe in words_sememes[wi] else 0
                 pl = round(total_path_len, 6) if total_path_len is not None and wi == 0 else None
                 cur.execute(
@@ -797,62 +827,89 @@ class EntityDisambiguationSystem:
                     cur.execute(
                         """INSERT INTO attention_heads (layer_index, head_index, head_size, total_heads)
                            VALUES (%s,%s,64,12)""", (layer_idx, head_idx))
+            
+            # 首先插入 input_vector 表（使用 token 文本），然后通过 input_vec_id 关联其他表
             for (wi, si), interm in node_to_intermediates.items():
-                node_id = node_ids.get((wi, si))
-                if not node_id:
-                    continue
+                # 获取对应的 token 文本
+                sememe = words_sememes[wi][si] if wi < len(words_sememes) and si < len(words_sememes[wi]) else None
+                token_text = '-'.join(sememe) if sememe else ''
+                
+                # 插入 input_vector，获取自增 ID
                 cur.execute(
-                    """INSERT INTO input_vector (token_id, token_embedding, position_embedding,
+                    """INSERT INTO input_vector (token, token_embedding, position_embedding,
                        segment_embedding, embedding_vector, embed_dim)
                        VALUES (%s,%s,%s,%s,%s,768)""",
-                    (node_id,
+                    (token_text,
                      json.dumps(interm['token_emb']),
                      json.dumps(interm['pos_emb']),
                      json.dumps(interm['seg_emb']),
                      json.dumps(interm['embedding']))
                 )
+                input_vec_id = cur.lastrowid
+                
+                # 使用 input_vec_id 插入到其他表
                 out_vec = [round(x, 6) for x in interm['output_cls'].cpu().tolist()]
                 cur.execute(
-                    """INSERT INTO output_vector (token_id, embedding_dim, embedding_vector)
-                       VALUES (%s,768,%s)""", (node_id, json.dumps(out_vec))
+                    """INSERT INTO output_vector (input_vec_id, embedding_dim, embedding_vector)
+                       VALUES (%s,768,%s)""", (input_vec_id, json.dumps(out_vec))
                 )
+                
                 for mh in interm['multihead']:
                     cur.execute(
                         """INSERT INTO multihead_attention_outputs
-                           (token_id, layer_index, vector_dim, embedding_vector, total_heads)
+                           (input_vec_id, layer_index, vector_dim, embedding_vector, total_heads)
                            VALUES (%s,%s,768,%s,12)""",
-                        (node_id, mh['layer'], json.dumps(mh['vector']))
+                        (input_vec_id, mh['layer'], json.dumps(mh['vector']))
                     )
+                
                 for sh in interm['singlehead']:
                     cur.execute(
                         """INSERT INTO singlehead_attention_outputs
-                           (token_id, layer_index, head_index, vector_dim,
+                           (input_vec_id, layer_index, head_index, vector_dim,
                             query_vector, key_vector, att_score, value_vector, embedding_vector)
                            VALUES (%s,%s,%s,64,%s,%s,%s,%s,%s)""",
-                        (node_id, sh['layer'], sh['head'],
+                        (input_vec_id, sh['layer'], sh['head'],
                          json.dumps(sh['query']), json.dumps(sh['key']), sh['att_score'],
                          json.dumps(sh['value']), json.dumps(sh['output']))
                     )
 
-    def _compute_and_save_segment_scores(self, conn, sentence_id,
-                                         ambiguous_words, reference_words,
-                                         amb_ids, ref_ids,
-                                         words_sememes, words, sememe_vectors):
+    def _compute_and_save_segment_scores_v2(self, conn, sentence_id,
+                                         ambiguous1, ambiguous2, reference_words,
+                                         amb1_ids, amb2_ids, ref_ids,
+                                         words_sememes, words, sememe_vectors,
+                                         m1_name, m2_name):
         """计算歧义词与参考词的语义相似度，写入 segment_score"""
-        amb_vecs = {}
+        print(f'  [方法 1: {m1_name}] 处理 {len(ambiguous1)} 个歧义词项')
+        print(f'  [方法 2: {m2_name}] 处理 {len(ambiguous2)} 个歧义词项')
+        print(f'  words 列表：{words}')
+        print(f'  words_sememes: {words_sememes}')
+        
+        amb1_vecs = {}
+        amb2_vecs = {}
         ref_vecs = {}
         for i, w in enumerate(words):
             if i >= len(sememe_vectors) or not sememe_vectors[i]:
+                print(f'  ⚠ word[{i}]="{w}" 无向量 (sememe_vectors[{i}]={sememe_vectors[i] if i < len(sememe_vectors) else "out of range"})')
                 continue
             vec = sememe_vectors[i][0]
-            if w in ambiguous_words and w not in amb_vecs:
-                amb_vecs[w] = vec
+            if w in ambiguous1 and w not in amb1_vecs:
+                amb1_vecs[w] = vec
+            if w in ambiguous2 and w not in amb2_vecs:
+                amb2_vecs[w] = vec
             if w in reference_words and w not in ref_vecs:
                 ref_vecs[w] = vec
-        for amb in ambiguous_words:
-            if amb not in amb_vecs:
+        
+        # 收集所有得分用于计算全局最大值
+        all_scores_method1 = []
+        all_scores_method2 = []
+        
+        # 保存方法 1 的得分（先收集，后统一判断最大值）
+        saved_count_1 = 0
+        for amb in ambiguous1:
+            if amb not in amb1_vecs:
+                print(f'    ⚠ 歧义词 "{amb}" 无向量，跳过')
                 continue
-            va = amb_vecs[amb]
+            va = amb1_vecs[amb]
             scores = []
             for ref in reference_words:
                 if ref not in ref_vecs:
@@ -862,26 +919,127 @@ class EntityDisambiguationSystem:
                     va.unsqueeze(0), vr.unsqueeze(0)
                 ).item()
                 scores.append((ref, sim))
+                all_scores_method1.append(sim)
             if not scores:
                 continue
-            max_sim = max(s[1] for s in scores)
-            for ref, sim in scores:
-                cur = conn.cursor()
+            with conn.cursor() as cur:
+                for ref, sim in scores:
+                    cur.execute(
+                        """INSERT INTO segment_score
+                           (sentence_id, reference_id, ambiguous_id, method, sim_score)
+                           VALUES (%s,%s,%s,%s,%s)""",
+                        (sentence_id, ref_ids[ref], amb1_ids[amb], m1_name, round(sim, 6))
+                    )
+                    saved_count_1 += 1
+        print(f'    ✓ 保存 {saved_count_1} 条得分记录')
+        
+        # 保存方法 2 的得分（先收集，后统一判断最大值）
+        saved_count_2 = 0
+        for amb in ambiguous2:
+            if amb not in amb2_vecs:
+                print(f'    ⚠ 歧义词 "{amb}" 无向量，跳过')
+                continue
+            va = amb2_vecs[amb]
+            scores = []
+            for ref in reference_words:
+                if ref not in ref_vecs:
+                    continue
+                vr = ref_vecs[ref]
+                sim = torch.nn.functional.cosine_similarity(
+                    va.unsqueeze(0), vr.unsqueeze(0)
+                ).item()
+                scores.append((ref, sim))
+                all_scores_method2.append(sim)
+            if not scores:
+                continue
+            with conn.cursor() as cur:
+                for ref, sim in scores:
+                    cur.execute(
+                        """INSERT INTO segment_score
+                           (sentence_id, reference_id, ambiguous_id, method, sim_score)
+                           VALUES (%s,%s,%s,%s,%s)""",
+                        (sentence_id, ref_ids[ref], amb2_ids[amb], m2_name, round(sim, 6))
+                    )
+                    saved_count_2 += 1
+        print(f'    ✓ 保存 {saved_count_2} 条得分记录')
+        
+        # 更新 isMax 字段（每个方法下只有一个全局最大值）
+        if all_scores_method1:
+            max_sim_global_1 = max(all_scores_method1)
+            with conn.cursor() as cur:
                 cur.execute(
-                    """INSERT INTO segment_score
-                       (sentence_id, reference_id, ambiguous_id, method, sim_score, isMax)
-                       VALUES (%s,%s,%s,'BERT余弦相似度',%s,%s)""",
-                    (sentence_id, ref_ids[ref], amb_ids[amb], round(sim, 6),
-                     'Y' if abs(sim - max_sim) < 1e-6 else 'N')
+                    """UPDATE segment_score SET isMax='Y'
+                       WHERE sentence_id=%s AND method=%s AND ABS(sim_score-%s)<1e-6
+                       LIMIT 1""",
+                    (sentence_id, m1_name, max_sim_global_1)
                 )
-                cur.close()
+        
+        if all_scores_method2:
+            max_sim_global_2 = max(all_scores_method2)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """UPDATE segment_score SET isMax='Y'
+                       WHERE sentence_id=%s AND method=%s AND ABS(sim_score-%s)<1e-6
+                       LIMIT 1""",
+                    (sentence_id, m2_name, max_sim_global_2)
+                )
 
-    def _select_best_segmentation(self, words1, words2, ambiguous_words, reference_words,
+    def _select_best_segmentation_v2(self, words1, words2, ambiguous1, ambiguous2, reference_words,
                                   words_sememes, sememe_vectors, all_words):
-        """最佳分词：两种方法一致时任意选一；有歧义时基于语义相似度选与参考词更一致的"""
-        if words1 == words2 or not ambiguous_words:
+        """
+        最佳分词选择逻辑：
+        1. 计算方法 1 的每个歧义词与所有参考词的语义相似度，得到最大相似度 max_sim1
+        2. 计算方法 2 的每个歧义词与所有参考词的语义相似度，得到最大相似度 max_sim2
+        3. 比较 max_sim1 和 max_sim2，选择更大的一组对应的分词方法作为最佳分割
+        """
+        # 如果没有歧义或两种方法结果一致，默认返回 jieba（方法 1）
+        if words1 == words2 or (not ambiguous1 and not ambiguous2):
             return words1 if words1 else words2
-        return words1 if words1 else words2
+        
+        # 构建词到向量的映射
+        word_to_vec = {}
+        for i, w in enumerate(all_words):
+            if i >= len(sememe_vectors) or not sememe_vectors[i]:
+                continue
+            if w not in word_to_vec:
+                word_to_vec[w] = sememe_vectors[i][0]
+        
+        # 计算方法 1 的最大相似度
+        max_sim1 = 0.0
+        for amb in ambiguous1:
+            if amb not in word_to_vec:
+                continue
+            va = word_to_vec[amb]
+            for ref in reference_words:
+                if ref not in word_to_vec:
+                    continue
+                vr = word_to_vec[ref]
+                sim = torch.nn.functional.cosine_similarity(
+                    va.unsqueeze(0), vr.unsqueeze(0)
+                ).item()
+                max_sim1 = max(max_sim1, sim)
+        
+        # 计算方法 2 的最大相似度
+        max_sim2 = 0.0
+        for amb in ambiguous2:
+            if amb not in word_to_vec:
+                continue
+            va = word_to_vec[amb]
+            for ref in reference_words:
+                if ref not in word_to_vec:
+                    continue
+                vr = word_to_vec[ref]
+                sim = torch.nn.functional.cosine_similarity(
+                    va.unsqueeze(0), vr.unsqueeze(0)
+                ).item()
+                max_sim2 = max(max_sim2, sim)
+        
+        # 比较两组最大相似度，选择更大的对应的方法
+        # 如果 max_sim1 >= max_sim2，选择方法 1；否则选择方法 2
+        if max_sim1 >= max_sim2:
+            return words1
+        else:
+            return words2
 
     def _shortest_path_detailed(self, entity_sememes_list, similarity_matrix):
         """
