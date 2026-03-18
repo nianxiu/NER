@@ -1,5 +1,11 @@
-# BERT 模型（由 transformers 自动下载，不要提交）
+# BERT 模型文件（忽略所有 BERT 相关大文件）
 bert-base-chinese/
+models/*.bin
+models/*.pt
+models/*.pth
+*.bin
+*.pt
+*.pth
 
 # 可选：BiLSTM 模型较大，如遇问题可取消注释
 # BiLSTM_CRF/model.bin
