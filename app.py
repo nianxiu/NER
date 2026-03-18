@@ -92,7 +92,6 @@ def api_login():
     conn = get_db()
     try:
         with conn.cursor() as cur:
-
             cur.execute(
                 "SELECT user_id,username,role,is_active FROM users WHERE username=%s AND password=%s",
                 (username, sha256(password))

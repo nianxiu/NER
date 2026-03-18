@@ -6,15 +6,15 @@
 <title>历史记录 · 实体消歧系统</title>
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600&family=Noto+Serif+SC:wght@400;700&display=swap" rel="stylesheet">
 <style>
-  :root{--bg:#080c14;--surface:#0d1520;--card:#111927;--border:#1e2d42;--accent:#00d4ff;--accent2:#7b4fff;--accent3:#00ff9d;--text:#c8d8e8;--muted:#4a6080;--mono:'JetBrains Mono',monospace;--serif:'Noto Serif SC',serif;}
+  :root{--bg:#ffffff;--surface:#f5f7fa;--card:#ffffff;--border:#e1e4e8;--accent:#2563eb;--accent2:#7c3aed;--accent3:#059669;--text:#1f2937;--muted:#6b7280;--mono:'JetBrains Mono',monospace;--serif:'Noto Serif SC',serif;}
   *{margin:0;padding:0;box-sizing:border-box;}
   body{background:var(--bg);color:var(--text);font-family:var(--serif);min-height:100vh;}
-  body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(var(--border) 1px,transparent 1px),linear-gradient(90deg,var(--border) 1px,transparent 1px);background-size:48px 48px;opacity:.25;pointer-events:none;}
-  nav{position:fixed;top:0;left:0;right:0;z-index:100;display:flex;align-items:center;justify-content:space-between;padding:0 48px;height:64px;background:rgba(8,12,20,.9);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);}
+  body::before{content:'';position:fixed;inset:0;background-image:linear-gradient(rgba(225,228,232,0.5) 1px,transparent 1px),linear-gradient(90deg,rgba(225,228,232,0.5) 1px,transparent 1px);background-size:48px 48px;opacity:1;pointer-events:none;}
+  nav{position:fixed;top:0;left:0;right:0;z-index:100;display:flex;align-items:center;justify-content:space-between;padding:0 48px;height:64px;background:rgba(255,255,255,0.95);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);box-shadow:0 1px 3px rgba(0,0,0,0.05);}
   .nav-logo{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.15em;text-transform:uppercase;}
   .nav-links{display:flex;gap:24px;}
   .nav-links a{font-family:var(--mono);font-size:12px;color:var(--muted);text-decoration:none;letter-spacing:.1em;text-transform:uppercase;transition:color .2s;}
-  .nav-links a:hover,.nav-links a.active{color:var(--accent);}
+  .nav-links a:hover,.nav-links a.active{color:var(--accent);font-weight:600;}
   .page{max-width:1000px;margin:0 auto;padding:88px 24px 60px;position:relative;z-index:1;}
   .page-header{margin-bottom:32px;}
   .page-header h1{font-size:28px;font-weight:700;margin-bottom:6px;}
@@ -22,13 +22,13 @@
   .hist-table{width:100%;border-collapse:collapse;}
   .hist-table th{padding:12px 16px;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);text-align:left;}
   .hist-table td{padding:14px 16px;border-bottom:1px solid rgba(30,45,66,.5);vertical-align:middle;}
-  .hist-table tr:hover td{background:rgba(0,212,255,.02);}
+  .hist-table tr:hover td{background:rgba(37,99,235,.02);}
   .sentence-text{font-size:15px;max-width:400px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .badge{display:inline-block;font-family:var(--mono);font-size:10px;padding:2px 8px;border-radius:3px;margin:0 2px;}
   .badge-entity{background:rgba(0,212,255,.1);color:var(--accent);border:1px solid rgba(0,212,255,.2);}
   .badge-ambig{background:rgba(255,184,0,.1);color:#ffb800;border:1px solid rgba(255,184,0,.2);}
-  .btn-view{font-family:var(--mono);font-size:11px;padding:6px 14px;background:rgba(0,212,255,.08);border:1px solid rgba(0,212,255,.2);border-radius:5px;color:var(--accent);text-decoration:none;transition:all .2s;letter-spacing:.08em;}
-  .btn-view:hover{background:rgba(0,212,255,.15);border-color:var(--accent);}
+  .btn-view{font-family:var(--mono);font-size:11px;padding:6px 14px;background:rgba(37,99,235,.08);border:1px solid rgba(37,99,235,.2);border-radius:5px;color:var(--accent);text-decoration:none;transition:all .2s;letter-spacing:.08em;font-weight:500;}
+  .btn-view:hover{background:rgba(37,99,235,.15);border-color:var(--accent);}
   .empty{text-align:center;padding:60px;font-family:var(--mono);font-size:13px;color:var(--muted);}
   .loading{text-align:center;padding:60px;font-family:var(--mono);font-size:13px;color:var(--muted);}
   @keyframes fadeUp{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}
